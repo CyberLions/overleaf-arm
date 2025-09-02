@@ -1,11 +1,11 @@
-import OLButton from '@/features/ui/components/ol/ol-button'
+import OLButton from '@/shared/components/ol/ol-button'
 import OLModal, {
   OLModalBody,
   OLModalFooter,
   OLModalHeader,
-} from '@/features/ui/components/ol/ol-modal'
+  OLModalTitle,
+} from '@/shared/components/ol/ol-modal'
 import Notification from '@/shared/components/notification'
-import { Modal } from 'react-bootstrap'
 import { useTranslation } from 'react-i18next'
 
 type LeaveProjectModalProps = {
@@ -29,7 +29,7 @@ function LeaveProjectModal({
       backdrop="static"
     >
       <OLModalHeader closeButton>
-        <Modal.Title>{t('leave_project')}</Modal.Title>
+        <OLModalTitle>{t('leave_project')}</OLModalTitle>
       </OLModalHeader>
       <OLModalBody>
         <p>{t('about_to_leave_project')}</p>

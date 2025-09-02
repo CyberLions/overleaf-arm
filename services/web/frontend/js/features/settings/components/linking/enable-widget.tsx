@@ -1,8 +1,8 @@
 import { ReactNode } from 'react'
 import { useTranslation } from 'react-i18next'
 import { sendMB } from '@/infrastructure/event-tracking'
-import OLBadge from '@/features/ui/components/ol/ol-badge'
-import OLButton from '@/features/ui/components/ol/ol-button'
+import OLBadge from '@/shared/components/ol/ol-badge'
+import OLButton from '@/shared/components/ol/ol-button'
 
 function trackUpgradeClick() {
   sendMB('settings-upgrade-click')
@@ -80,16 +80,22 @@ type ActionButtonProps = {
   handleUnlinkClick: () => void
   handleLinkClick: () => void
   disabled?: boolean
+  linkText?: string
+  unlinkText?: string
 }
 
-function ActionButton({
+export function ActionButton({
   linked,
   handleUnlinkClick,
   handleLinkClick,
   hasFeature,
   disabled,
+  linkText,
+  unlinkText,
 }: ActionButtonProps) {
   const { t } = useTranslation()
+  const linkingText = linkText || t('turn_on')
+  const unlinkingText = unlinkText || t('turn_off')
   if (!hasFeature) {
     return (
       <OLButton
@@ -97,7 +103,7 @@ function ActionButton({
         href="/user/subscription/plans"
         onClick={trackUpgradeClick}
       >
-        <span className="text-capitalize">{t('upgrade')}</span>
+        <span>{t('upgrade')}</span>
       </OLButton>
     )
   } else if (linked) {
@@ -107,7 +113,7 @@ function ActionButton({
         onClick={handleUnlinkClick}
         disabled={disabled}
       >
-        {t('turn_off')}
+        {unlinkingText}
       </OLButton>
     )
   } else {
@@ -117,7 +123,7 @@ function ActionButton({
         disabled={disabled}
         onClick={handleLinkClick}
       >
-        {t('turn_on')}
+        {linkingText}
       </OLButton>
     )
   }

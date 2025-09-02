@@ -9,9 +9,9 @@ import OLModal, {
   OLModalFooter,
   OLModalHeader,
   OLModalTitle,
-} from '@/features/ui/components/ol/ol-modal'
-import OLButton from '@/features/ui/components/ol/ol-button'
-import OLNotification from '@/features/ui/components/ol/ol-notification'
+} from '@/shared/components/ol/ol-modal'
+import OLButton from '@/shared/components/ol/ol-button'
+import OLNotification from '@/shared/components/ol/ol-notification'
 import {
   AI_ADD_ON_CODE,
   ADD_ON_NAME,
@@ -105,12 +105,8 @@ export function CancelAiAddOnModal() {
           variant="danger"
           disabled={inflight}
           isLoading={inflight}
+          loadingLabel={t('processing_uppercase') + '…'}
           onClick={handleConfirmChange}
-          bs3Props={{
-            loading: inflight
-              ? t('processing_uppercase') + '…'
-              : t('cancel_add_on'),
-          }}
         >
           {t('cancel_add_on')}
         </OLButton>

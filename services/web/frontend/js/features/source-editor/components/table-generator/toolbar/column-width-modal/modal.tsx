@@ -16,24 +16,21 @@ import { setColumnWidth } from '../commands'
 import { UNITS, WidthSelection, WidthUnit } from './column-width'
 import { useCodeMirrorViewContext } from '../../../codemirror-context'
 import { CopyToClipboard } from '@/shared/components/copy-to-clipboard'
-import Icon from '@/shared/components/icon'
 import OLModal, {
   OLModalBody,
   OLModalFooter,
   OLModalHeader,
   OLModalTitle,
-} from '@/features/ui/components/ol/ol-modal'
-import OLTooltip from '@/features/ui/components/ol/ol-tooltip'
-import OLButton from '@/features/ui/components/ol/ol-button'
-import OLFormGroup from '@/features/ui/components/ol/ol-form-group'
-import OLFormLabel from '@/features/ui/components/ol/ol-form-label'
-import OLFormControl from '@/features/ui/components/ol/ol-form-control'
-import OLCol from '@/features/ui/components/ol/ol-col'
-import OLRow from '@/features/ui/components/ol/ol-row'
-import OLForm from '@/features/ui/components/ol/ol-form'
-import { bsVersion } from '@/features/utils/bootstrap-5'
+} from '@/shared/components/ol/ol-modal'
+import OLTooltip from '@/shared/components/ol/ol-tooltip'
+import OLButton from '@/shared/components/ol/ol-button'
+import OLFormGroup from '@/shared/components/ol/ol-form-group'
+import OLFormLabel from '@/shared/components/ol/ol-form-label'
+import OLFormControl from '@/shared/components/ol/ol-form-control'
+import OLCol from '@/shared/components/ol/ol-col'
+import OLRow from '@/shared/components/ol/ol-row'
+import OLForm from '@/shared/components/ol/ol-form'
 import MaterialIcon from '@/shared/components/material-icon'
-import BootstrapVersionSwitcher from '@/features/ui/components/bootstrap-5/bootstrap-version-switcher'
 
 type UnitDescription = { label: string; tooltip?: string } | undefined
 
@@ -145,7 +142,7 @@ const ColumnWidthModalBody = () => {
       </OLModalHeader>
       <OLModalBody>
         <OLForm id="table-generator-width-form" onSubmit={onSubmit}>
-          <OLRow className={bsVersion({ bs5: 'g-3' })}>
+          <OLRow className="g-3">
             <OLCol lg={8}>
               <OLFormGroup
                 controlId="column-width-modal-width"
@@ -166,7 +163,10 @@ const ColumnWidthModalBody = () => {
                 <Select
                   label={
                     <>
-                      &nbsp;<span className="sr-only">{t('length_unit')}</span>
+                      &nbsp;
+                      <span className="visually-hidden">
+                        {t('length_unit')}
+                      </span>
                     </>
                   }
                   items={UNITS}
@@ -188,12 +188,7 @@ const ColumnWidthModalBody = () => {
                   overlayProps={{ delay: 0, placement: 'top' }}
                 >
                   <span>
-                    <BootstrapVersionSwitcher
-                      bs3={<Icon type="question-circle" />}
-                      bs5={
-                        <MaterialIcon type="help" className="align-middle" />
-                      }
-                    />
+                    <MaterialIcon type="help" className="align-middle" />
                   </span>
                 </OLTooltip>
               )}

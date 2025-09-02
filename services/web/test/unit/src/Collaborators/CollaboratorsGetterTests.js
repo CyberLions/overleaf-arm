@@ -18,6 +18,7 @@ describe('CollaboratorsGetter', function () {
     this.readOnlyRef1 = new ObjectId()
     this.readOnlyRef2 = new ObjectId()
     this.pendingEditorRef = new ObjectId()
+    this.pendingReviewerRef = new ObjectId()
     this.readWriteRef1 = new ObjectId()
     this.readWriteRef2 = new ObjectId()
     this.reviewer1Ref = new ObjectId()
@@ -32,8 +33,10 @@ describe('CollaboratorsGetter', function () {
         this.readOnlyRef1,
         this.readOnlyRef2,
         this.pendingEditorRef,
+        this.pendingReviewerRef,
       ],
       pendingEditor_refs: [this.pendingEditorRef],
+      pendingReviewer_refs: [this.pendingReviewerRef],
       collaberator_refs: [this.readWriteRef1, this.readWriteRef2],
       reviewer_refs: [this.reviewer1Ref, this.reviewer2Ref],
       tokenAccessReadAndWrite_refs: [this.readWriteTokenRef],
@@ -49,6 +52,7 @@ describe('CollaboratorsGetter', function () {
     this.UserGetter = {
       promises: {
         getUser: sinon.stub().resolves(null),
+        getUsers: sinon.stub().resolves([]),
       },
     }
     this.ProjectMock = sinon.mock(Project)
@@ -58,7 +62,7 @@ describe('CollaboratorsGetter', function () {
       },
     }
     this.ProjectEditorHandler = {
-      buildOwnerAndMembersViews: sinon.stub(),
+      buildUserModelView: sinon.stub(),
     }
     this.CollaboratorsGetter = SandboxedModule.require(MODULE_PATH, {
       requires: {
@@ -115,6 +119,12 @@ describe('CollaboratorsGetter', function () {
             pendingEditor: true,
           },
           {
+            id: this.pendingReviewerRef.toString(),
+            privilegeLevel: 'readOnly',
+            source: 'invite',
+            pendingReviewer: true,
+          },
+          {
             id: this.readOnlyTokenRef.toString(),
             privilegeLevel: 'readOnly',
             source: 'token',
@@ -165,6 +175,7 @@ describe('CollaboratorsGetter', function () {
         this.readWriteRef1.toString(),
         this.readWriteRef2.toString(),
         this.pendingEditorRef.toString(),
+        this.pendingReviewerRef.toString(),
         this.readWriteTokenRef.toString(),
         this.readOnlyTokenRef.toString(),
         this.reviewer1Ref.toString(),
@@ -186,40 +197,9 @@ describe('CollaboratorsGetter', function () {
         this.readWriteRef1.toString(),
         this.readWriteRef2.toString(),
         this.pendingEditorRef.toString(),
+        this.pendingReviewerRef.toString(),
         this.reviewer1Ref.toString(),
         this.reviewer2Ref.toString(),
-      ])
-    })
-  })
-
-  describe('getInvitedMembersWithPrivilegeLevels', function () {
-    beforeEach(function () {
-      this.UserGetter.promises.getUser
-        .withArgs(this.readOnlyRef1.toString())
-        .resolves({ _id: this.readOnlyRef1 })
-      this.UserGetter.promises.getUser
-        .withArgs(this.readOnlyTokenRef.toString())
-        .resolves({ _id: this.readOnlyTokenRef })
-      this.UserGetter.promises.getUser
-        .withArgs(this.readWriteRef2.toString())
-        .resolves({ _id: this.readWriteRef2 })
-      this.UserGetter.promises.getUser
-        .withArgs(this.readWriteTokenRef.toString())
-        .resolves({ _id: this.readWriteTokenRef })
-      this.UserGetter.promises.getUser
-        .withArgs(this.reviewer1Ref.toString())
-        .resolves({ _id: this.reviewer1Ref })
-    })
-
-    it('should return an array of invited members with their privilege levels', async function () {
-      const result =
-        await this.CollaboratorsGetter.promises.getInvitedMembersWithPrivilegeLevels(
-          this.project._id
-        )
-      expect(result).to.have.deep.members([
-        { user: { _id: this.readOnlyRef1 }, privilegeLevel: 'readOnly' },
-        { user: { _id: this.readWriteRef2 }, privilegeLevel: 'readAndWrite' },
-        { user: { _id: this.reviewer1Ref }, privilegeLevel: 'review' },
       ])
     })
   })
@@ -250,6 +230,26 @@ describe('CollaboratorsGetter', function () {
           this.project._id
         )
       expect(level).to.equal(false)
+    })
+
+    it('should return review privilege level when user is both reviewer and token member', async function () {
+      const userWhoIsBothReviewerAndToken = new ObjectId()
+
+      const projectWithDuplicateUser = {
+        ...this.project,
+        reviewer_refs: [userWhoIsBothReviewerAndToken],
+        tokenAccessReadAndWrite_refs: [userWhoIsBothReviewerAndToken],
+      }
+
+      this.ProjectGetter.promises.getProject.resolves(projectWithDuplicateUser)
+
+      const level =
+        await this.CollaboratorsGetter.promises.getMemberIdPrivilegeLevel(
+          userWhoIsBothReviewerAndToken,
+          this.project._id
+        )
+
+      expect(level).to.equal('review')
     })
   })
 
@@ -397,24 +397,21 @@ describe('CollaboratorsGetter', function () {
         { user: this.readWriteUser, privilegeLevel: 'readAndWrite' },
         { user: this.reviewUser, privilegeLevel: 'review' },
       ]
-      this.views = {
-        owner: this.owningUser,
-        ownerFeatures: this.owningUser.features,
-        members: [
-          { _id: this.readWriteUser._id, email: this.readWriteUser.email },
-          { _id: this.reviewUser._id, email: this.reviewUser.email },
-        ],
-      }
-      this.UserGetter.promises.getUser
-        .withArgs(this.owningUser._id.toString())
-        .resolves(this.owningUser)
-      this.UserGetter.promises.getUser
-        .withArgs(this.readWriteUser._id.toString())
-        .resolves(this.readWriteUser)
-      this.UserGetter.promises.getUser
-        .withArgs(this.reviewUser._id.toString())
-        .resolves(this.reviewUser)
-      this.ProjectEditorHandler.buildOwnerAndMembersViews.returns(this.views)
+      this.memberViews = [
+        { _id: this.readWriteUser._id, email: this.readWriteUser.email },
+        { _id: this.reviewUser._id, email: this.reviewUser.email },
+      ]
+      this.UserGetter.promises.getUsers.resolves([
+        this.owningUser,
+        this.readWriteUser,
+        this.reviewUser,
+      ])
+      this.ProjectEditorHandler.buildUserModelView
+        .withArgs(this.members[1])
+        .returns(this.memberViews[0])
+      this.ProjectEditorHandler.buildUserModelView
+        .withArgs(this.members[2])
+        .returns(this.memberViews[1])
       this.result =
         await this.CollaboratorsGetter.promises.getAllInvitedMembers(
           this.project._id
@@ -422,15 +419,18 @@ describe('CollaboratorsGetter', function () {
     })
 
     it('should produce a list of members', function () {
-      expect(this.result).to.deep.equal(this.views.members)
+      expect(this.result).to.deep.equal(this.memberViews)
     })
 
-    it('should call ProjectEditorHandler.buildOwnerAndMembersViews', function () {
-      expect(this.ProjectEditorHandler.buildOwnerAndMembersViews).to.have.been
-        .calledOnce
+    it('should call ProjectEditorHandler.buildUserModelView', function () {
+      expect(this.ProjectEditorHandler.buildUserModelView).to.have.been
+        .calledTwice
       expect(
-        this.ProjectEditorHandler.buildOwnerAndMembersViews
-      ).to.have.been.calledWith(this.members)
+        this.ProjectEditorHandler.buildUserModelView
+      ).to.have.been.calledWith(this.members[1])
+      expect(
+        this.ProjectEditorHandler.buildUserModelView
+      ).to.have.been.calledWith(this.members[2])
     })
   })
 
@@ -535,22 +535,88 @@ describe('CollaboratorsGetter', function () {
   })
 
   describe('getInvitedEditCollaboratorCount', function () {
-    it('should return the count of invited edit collaborators (token, readAndWrite)', async function () {
+    it('should return the count of invited edit collaborators (readAndWrite, review)', async function () {
       const count =
         await this.CollaboratorsGetter.promises.getInvitedEditCollaboratorCount(
+          this.project._id
+        )
+      expect(count).to.equal(4)
+    })
+  })
+
+  describe('getInvitedPendingEditorCount', function () {
+    it('should return the count of pending editors and reviewers', async function () {
+      const count =
+        await this.CollaboratorsGetter.promises.getInvitedPendingEditorCount(
           this.project._id
         )
       expect(count).to.equal(2)
     })
   })
 
-  describe('getInvitedPendingEditorCount', function () {
-    it('should return the count of pending editors', async function () {
-      const count =
-        await this.CollaboratorsGetter.promises.getInvitedPendingEditorCount(
-          this.project._id
+  describe('ProjectAccess', function () {
+    describe('privilegeLevelForUser', function () {
+      it('should return reviewer privilege when user is both reviewer and token member', function () {
+        const userWhoIsBothReviewerAndToken = new ObjectId()
+
+        const projectWithDuplicateUser = {
+          owner_ref: this.ownerRef,
+          collaberator_refs: [],
+          readOnly_refs: [],
+          tokenAccessReadAndWrite_refs: [userWhoIsBothReviewerAndToken],
+          tokenAccessReadOnly_refs: [],
+          publicAccesLevel: 'tokenBased',
+          pendingEditor_refs: [],
+          reviewer_refs: [userWhoIsBothReviewerAndToken],
+          pendingReviewer_refs: [],
+        }
+
+        const projectAccess = new this.CollaboratorsGetter.ProjectAccess(
+          projectWithDuplicateUser
         )
-      expect(count).to.equal(1)
+        const privilegeLevel = projectAccess.privilegeLevelForUser(
+          userWhoIsBothReviewerAndToken
+        )
+
+        expect(privilegeLevel).to.equal('review')
+      })
+
+      it('should return readOnly privilege when user is both readOnly and token readAndWrite member', function () {
+        const userWhoIsBothReadOnlyAndTokenRW = new ObjectId()
+
+        const projectWithDuplicateUser = {
+          owner_ref: this.ownerRef,
+          collaberator_refs: [],
+          readOnly_refs: [userWhoIsBothReadOnlyAndTokenRW],
+          tokenAccessReadAndWrite_refs: [userWhoIsBothReadOnlyAndTokenRW],
+          tokenAccessReadOnly_refs: [],
+          publicAccesLevel: 'tokenBased',
+          pendingEditor_refs: [],
+          reviewer_refs: [],
+          pendingReviewer_refs: [],
+        }
+
+        const projectAccess = new this.CollaboratorsGetter.ProjectAccess(
+          projectWithDuplicateUser
+        )
+        const privilegeLevel = projectAccess.privilegeLevelForUser(
+          userWhoIsBothReadOnlyAndTokenRW
+        )
+
+        // Should return 'readOnly' from invite, not 'readAndWrite' from token access
+        expect(privilegeLevel).to.equal('readOnly')
+      })
+
+      it('should return none for non-members', function () {
+        const projectAccess = new this.CollaboratorsGetter.ProjectAccess(
+          this.project
+        )
+        const privilegeLevel = projectAccess.privilegeLevelForUser(
+          this.nonMemberRef
+        )
+
+        expect(privilegeLevel).to.equal(false)
+      })
     })
   })
 })

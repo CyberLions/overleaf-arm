@@ -36,27 +36,29 @@ for (const [usage, planData] of Object.entries(groups)) {
     }
 
     const planName =
-      planCode === 'collaborator'
-        ? 'Standard (Collaborator)'
-        : capitalize(planCode)
+      planCode === 'collaborator' ? 'Standard' : capitalize(planCode)
 
     // Generate plans in settings
     for (const size of sizes) {
-      Settings.plans.push({
+      const plan = {
         planCode: `group_${planCode}_${size}_${usage}`,
-        name: `${
-          Settings.appName
-        } ${planName} - Group Account (${size} licenses) - ${capitalize(
-          usage
-        )}`,
+        name:
+          usage === 'enterprise'
+            ? `Group ${planName} Plan (${size} licenses)`
+            : `Group ${planName} Plan (${size} licenses) - ${capitalize(usage)}`,
         hideFromUsers: true,
         price_in_cents: groups[usage][planCode].USD[size].price_in_cents,
         annual: true,
         features: Settings.features[planCode],
         groupPlan: true,
         membersLimit: parseInt(size),
+        // Add the `membersLimitAddOn` to all group plans
         membersLimitAddOn: 'additional-license',
-      })
+        // Unlock flexible licensing for all group plans
+        canUseFlexibleLicensing: true,
+      }
+
+      Settings.plans.push(plan)
     }
   }
 }

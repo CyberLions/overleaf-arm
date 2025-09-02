@@ -20,40 +20,43 @@ describe('<TagsList />', function () {
         project_ids: [projectsData[0].id, projectsData[1].id],
       },
     ])
+    window.metaAttributesCache.set('ol-ExposedSettings', { isOverleaf: true })
 
     fetchMock.post('/tag', {
       _id: 'eee888eee888',
-      name: 'New Tag',
+      name: 'New tag',
       project_ids: [],
     })
     fetchMock.post('express:/tag/:tagId/projects', 200)
     fetchMock.post('express:/tag/:tagId/edit', 200)
-    fetchMock.delete('express:/tag/:tagId', 200)
+    fetchMock.delete('express:/tag/:tagId', 200, { name: 'delete tag' })
 
     renderWithProjectListContext(<TagsList />)
 
-    await fetchMock.flush(true)
-    await waitFor(() => expect(fetchMock.called('/api/project')))
+    await fetchMock.callHistory.flush(true)
+    await waitFor(
+      () => expect(fetchMock.callHistory.called('/api/project')).to.be.true
+    )
   })
 
   afterEach(function () {
-    fetchMock.reset()
+    fetchMock.removeRoutes().clearHistory()
   })
 
-  it('displays the tags list', function () {
-    const header = screen.getByTestId('organize-projects')
-    expect(header.textContent).to.equal('Organize Projects')
+  it('displays the tags list', async function () {
+    const header = await screen.findByTestId('organize-projects')
+    expect(header.textContent).to.equal('Organize Tags')
 
-    screen.getByRole('button', {
-      name: 'New Tag',
+    await screen.findByRole('button', {
+      name: 'New tag',
     })
-    screen.getByRole('button', {
+    await screen.findByRole('button', {
       name: 'Tag 1 (1)',
     })
-    screen.getByRole('button', {
+    await screen.findByRole('button', {
       name: 'Another tag (2)',
     })
-    screen.getByRole('button', {
+    await screen.findByRole('button', {
       name: 'Uncategorized (3)',
     })
   })
@@ -62,7 +65,7 @@ describe('<TagsList />', function () {
     const tag1Button = screen.getByText('Tag 1')
     assert.isFalse(tag1Button.closest('li')?.classList.contains('active'))
 
-    await fireEvent.click(tag1Button)
+    fireEvent.click(tag1Button)
     assert.isTrue(tag1Button.closest('li')?.classList.contains('active'))
   })
 
@@ -81,10 +84,10 @@ describe('<TagsList />', function () {
   describe('Create modal', function () {
     beforeEach(async function () {
       const newTagButton = screen.getByRole('button', {
-        name: 'New Tag',
+        name: 'New tag',
       })
 
-      await fireEvent.click(newTagButton)
+      fireEvent.click(newTagButton)
     })
 
     it('modal is open', async function () {
@@ -96,7 +99,7 @@ describe('<TagsList />', function () {
       const modal = screen.getAllByRole('dialog', { hidden: false })[0]
       const cancelButton = within(modal).getByRole('button', { name: 'Cancel' })
 
-      await fireEvent.click(cancelButton)
+      fireEvent.click(cancelButton)
       expect(screen.queryByRole('dialog', { hidden: false })).to.be.null
     })
 
@@ -138,19 +141,23 @@ describe('<TagsList />', function () {
     it('filling the input and clicking Create sends a request', async function () {
       const modal = screen.getAllByRole('dialog', { hidden: false })[0]
       const input = within(modal).getByRole('textbox')
-      fireEvent.change(input, { target: { value: 'New Tag' } })
+      fireEvent.change(input, { target: { value: 'New tag' } })
 
       const createButton = within(modal).getByRole('button', { name: 'Create' })
       expect(createButton.hasAttribute('disabled')).to.be.false
 
-      await fireEvent.click(createButton)
+      fireEvent.click(createButton)
 
-      await waitFor(() => expect(fetchMock.called(`/tag`)).to.be.true)
+      await waitFor(
+        () => expect(fetchMock.callHistory.called(`/tag`)).to.be.true
+      )
 
-      expect(screen.queryByRole('dialog', { hidden: false })).to.be.null
+      await waitFor(
+        () => expect(screen.queryByRole('dialog', { hidden: false })).to.be.null
+      )
 
       screen.getByRole('button', {
-        name: 'New Tag (0)',
+        name: 'New tag (0)',
       })
     })
   })
@@ -161,21 +168,21 @@ describe('<TagsList />', function () {
       const dropdownToggle = within(
         tag1Button.closest('li') as HTMLElement
       ).getByTestId('tag-dropdown-toggle')
-      await fireEvent.click(dropdownToggle)
+      fireEvent.click(dropdownToggle)
       const editMenuItem = await screen.findByRole('menuitem', { name: 'Edit' })
-      await fireEvent.click(editMenuItem)
+      fireEvent.click(editMenuItem)
     })
 
     it('modal is open', async function () {
       const modal = screen.getAllByRole('dialog', { hidden: false })[0]
-      within(modal).getByRole('heading', { name: 'Edit Tag' })
+      within(modal).getByRole('heading', { name: 'Edit tag' })
     })
 
     it('click on cancel closes the modal', async function () {
       const modal = screen.getAllByRole('dialog', { hidden: false })[0]
       const cancelButton = within(modal).getByRole('button', { name: 'Cancel' })
 
-      await fireEvent.click(cancelButton)
+      fireEvent.click(cancelButton)
       expect(screen.queryByRole('dialog', { hidden: false })).to.be.null
     })
 
@@ -229,19 +236,25 @@ describe('<TagsList />', function () {
     it('filling the input and clicking Save sends a request', async function () {
       const modal = screen.getAllByRole('dialog', { hidden: false })[0]
       const input = within(modal).getByRole('textbox')
-      fireEvent.change(input, { target: { value: 'New Tag Name' } })
+      fireEvent.change(input, { target: { value: 'New tag Name' } })
 
       const saveButton = within(modal).getByRole('button', { name: 'Save' })
       expect(saveButton.hasAttribute('disabled')).to.be.false
 
-      await fireEvent.click(saveButton)
+      fireEvent.click(saveButton)
 
-      await waitFor(() => expect(fetchMock.called(`/tag/abc123def456/rename`)))
+      await waitFor(
+        () =>
+          expect(fetchMock.callHistory.called(`/tag/abc123def456/edit`)).to.be
+            .true
+      )
 
-      expect(screen.queryByRole('dialog', { hidden: false })).to.be.null
+      await waitFor(
+        () => expect(screen.queryByRole('dialog', { hidden: false })).to.be.null
+      )
 
       screen.getByRole('button', {
-        name: 'New Tag Name (1)',
+        name: 'New tag Name (1)',
       })
     })
   })
@@ -252,11 +265,11 @@ describe('<TagsList />', function () {
       const dropdownToggle = within(
         tag1Button.closest('li') as HTMLElement
       ).getByTestId('tag-dropdown-toggle')
-      await fireEvent.click(dropdownToggle)
+      fireEvent.click(dropdownToggle)
       const deleteMenuItem = await screen.findByRole('menuitem', {
         name: 'Delete',
       })
-      await fireEvent.click(deleteMenuItem)
+      fireEvent.click(deleteMenuItem)
     })
 
     it('modal is open', async function () {
@@ -268,18 +281,23 @@ describe('<TagsList />', function () {
       const modal = screen.getAllByRole('dialog', { hidden: false })[0]
       const cancelButton = within(modal).getByRole('button', { name: 'Cancel' })
 
-      await fireEvent.click(cancelButton)
+      fireEvent.click(cancelButton)
       expect(screen.queryByRole('dialog', { hidden: false })).to.be.null
     })
 
     it('clicking Delete sends a request', async function () {
       const modal = screen.getAllByRole('dialog', { hidden: false })[0]
       const deleteButton = within(modal).getByRole('button', { name: 'Delete' })
-      await fireEvent.click(deleteButton)
+      fireEvent.click(deleteButton)
 
-      await waitFor(() => expect(fetchMock.called(`/tag/bcd234efg567`)))
+      await waitFor(
+        () =>
+          expect(fetchMock.callHistory.called(`/tag/abc123def456`)).to.be.true
+      )
 
-      expect(screen.queryByRole('dialog', { hidden: false })).to.be.null
+      await waitFor(
+        () => expect(screen.queryByRole('dialog', { hidden: false })).to.be.null
+      )
       expect(
         screen.queryByRole('button', {
           name: 'Another Tag (2)',
@@ -288,15 +306,18 @@ describe('<TagsList />', function () {
     })
 
     it('a failed request displays an error message', async function () {
-      fetchMock.delete('express:/tag/:tagId', 500, { overwriteRoutes: true })
+      fetchMock.modifyRoute('delete tag', { response: { status: 500 } })
 
       const modal = screen.getAllByRole('dialog', { hidden: false })[0]
       const deleteButton = within(modal).getByRole('button', { name: 'Delete' })
-      await fireEvent.click(deleteButton)
+      fireEvent.click(deleteButton)
 
-      await waitFor(() => expect(fetchMock.called(`/tag/bcd234efg567`)))
+      await waitFor(
+        () =>
+          expect(fetchMock.callHistory.called('/tag/abc123def456')).to.be.true
+      )
 
-      within(modal).getByText('Sorry, something went wrong')
+      await within(modal).findByText('Sorry, something went wrong')
     })
   })
 })

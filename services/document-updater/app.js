@@ -135,6 +135,10 @@ app.use((req, res, next) => {
 })
 
 app.get('/project/:project_id/doc/:doc_id', HttpController.getDoc)
+app.get(
+  '/project/:project_id/doc/:doc_id/comment/:comment_id',
+  HttpController.getComment
+)
 app.get('/project/:project_id/doc/:doc_id/peek', HttpController.peekDoc)
 // temporarily keep the GET method for backwards compatibility
 app.get('/project/:project_id/doc', HttpController.getProjectDocsAndFlushIfOld)
@@ -142,6 +146,10 @@ app.get('/project/:project_id/doc', HttpController.getProjectDocsAndFlushIfOld)
 app.post(
   '/project/:project_id/get_and_flush_if_old',
   HttpController.getProjectDocsAndFlushIfOld
+)
+app.get(
+  '/project/:project_id/last_updated_at',
+  HttpController.getProjectLastUpdatedAt
 )
 app.post('/project/:project_id/clearState', HttpController.clearProjectState)
 app.post('/project/:project_id/doc/:doc_id', HttpController.setDoc)
@@ -167,6 +175,10 @@ app.post(
 app.post(
   '/project/:project_id/doc/:doc_id/change/accept',
   HttpController.acceptChanges
+)
+app.post(
+  '/project/:project_id/doc/:doc_id/change/reject',
+  HttpController.rejectChanges
 )
 app.post(
   '/project/:project_id/doc/:doc_id/comment/:comment_id/resolve',

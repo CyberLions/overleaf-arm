@@ -2,13 +2,13 @@ import { useState, Dispatch, SetStateAction } from 'react'
 import { useTranslation, Trans } from 'react-i18next'
 import getMeta from '../../../../utils/meta'
 import LeaveModalForm, { LeaveModalFormProps } from './modal-form'
-import OLButton from '@/features/ui/components/ol/ol-button'
+import OLButton from '@/shared/components/ol/ol-button'
 import {
   OLModalBody,
   OLModalFooter,
   OLModalHeader,
   OLModalTitle,
-} from '@/features/ui/components/ol/ol-modal'
+} from '@/shared/components/ol/ol-modal'
 
 type LeaveModalContentProps = {
   handleHide: () => void
@@ -36,11 +36,28 @@ function LeaveModalContentBlock({
   }
 
   return (
-    <LeaveModalForm
-      setInFlight={setInFlight}
-      isFormValid={isFormValid}
-      setIsFormValid={setIsFormValid}
-    />
+    <>
+      <LeaveModalForm
+        setInFlight={setInFlight}
+        isFormValid={isFormValid}
+        setIsFormValid={setIsFormValid}
+      />
+      <p>
+        <Trans
+          i18nKey="if_you_need_to_delete_your_writefull_account"
+          components={{
+            a: (
+              // eslint-disable-next-line jsx-a11y/anchor-has-content
+              <a
+                href="https://my.writefull.com/account"
+                target="_blank"
+                rel="noopener noreferrer"
+              />
+            ),
+          }}
+        />
+      </p>
+    </>
   )
 }
 

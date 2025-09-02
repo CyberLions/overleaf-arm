@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import bannerImage from '../../../images/inr-banner.png'
 import usePersistedState from '../../../../../shared/hooks/use-persisted-state'
 import * as eventTracking from '../../../../../infrastructure/event-tracking'
 import OLModal, {
@@ -7,8 +8,8 @@ import OLModal, {
   OLModalFooter,
   OLModalHeader,
   OLModalTitle,
-} from '@/features/ui/components/ol/ol-modal'
-import OLButton from '@/features/ui/components/ol/ol-button'
+} from '@/shared/components/ol/ol-modal'
+import OLButton from '@/shared/components/ol/ol-button'
 
 export default function INRBanner() {
   const { t } = useTranslation()
@@ -94,7 +95,7 @@ export default function INRBanner() {
         <p>
           <img
             alt={t('inr_discount_modal_title')}
-            src="/img/subscriptions/inr-discount-modal.png"
+            src={bannerImage}
             style={{
               width: '100%',
             }}

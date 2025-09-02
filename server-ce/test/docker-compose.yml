@@ -1,4 +1,3 @@
-version: '2.2'
 services:
   sharelatex:
     image: ${IMAGE_TAG_CE:-sharelatex/sharelatex:latest}
@@ -12,7 +11,7 @@ services:
         condition: service_started
     environment:
       OVERLEAF_SITE_URL: 'http://sharelatex'
-      OVERLEAF_APP_NAME: Overleaf Community Edition
+      OVERLEAF_APP_NAME: E2E test
       OVERLEAF_MONGO_URL: mongodb://mongo/sharelatex?directConnection=true
       OVERLEAF_REDIS_HOST: redis
       REDIS_HOST: redis
@@ -35,10 +34,12 @@ services:
       MAILTRAP_PASSWORD: 'password-for-mailtrap'
 
   mongo:
-    image: mongo:5.0.17
+    image: mongo:8.0.11
     command: '--replSet overleaf'
     volumes:
-      - ../mongodb-init-replica-set.js:/docker-entrypoint-initdb.d/mongodb-init-replica-set.js
+      - ../bin/shared/mongodb-init-replica-set.js:/docker-entrypoint-initdb.d/mongodb-init-replica-set.js
+      - ../bin/shared/mongodb-docker-entrypoint-wait.sh:/mongodb-docker-entrypoint-wait.sh
+    entrypoint: /mongodb-docker-entrypoint-wait.sh
     environment:
       MONGO_INITDB_DATABASE: sharelatex
     extra_hosts:
@@ -46,7 +47,7 @@ services:
       # This override is not needed when running the setup after starting up mongo.
       - mongo:127.0.0.1
     healthcheck:
-      test: echo 'db.stats().ok' | mongo localhost:27017/test --quiet
+      test: echo 'db.stats().ok' | mongosh localhost:27017/test --quiet
       interval: 3s
       timeout: 3s
       retries: 30
@@ -72,10 +73,11 @@ services:
     working_dir: /e2e
     volumes:
       - ./:/e2e
+    user: "${DOCKER_USER:-1000:1000}"
     environment:
       CYPRESS_SHARD:
       CYPRESS_BASE_URL: http://sharelatex
-      SPEC_PATTERN: '**/*.spec.{js,jsx,ts,tsx}'
+      CYPRESS_FULL_FILESTORE_MIGRATION:
     depends_on:
       sharelatex:
         condition: service_healthy
@@ -83,25 +85,14 @@ services:
         condition: service_healthy
 
   e2e-open:
-    image: cypress/included:13.13.2
-    stop_grace_period: 0s
-    entrypoint: npm
+    extends:
+      service: e2e
     command: run cypress:open
-    working_dir: /e2e
     volumes:
-      - ./:/e2e
       - /tmp/.X11-unix:/tmp/.X11-unix
-    user: "${DOCKER_USER:-1000:1000}"
+      - ${XAUTHORITY:-/dev/null}:/home/node/.Xauthority
     environment:
-      CYPRESS_SHARD:
-      CYPRESS_BASE_URL: http://sharelatex
-      SPEC_PATTERN: '**/*.spec.{js,jsx,ts,tsx}'
       DISPLAY: ${DISPLAY:-:0}
-    depends_on:
-      sharelatex:
-        condition: service_healthy
-      host-admin:
-        condition: service_healthy
 
   host-admin:
     build: .
@@ -113,16 +104,14 @@ services:
       - /var/run/docker.sock:/var/run/docker.sock
     stop_grace_period: 0s
     environment:
+      CI:
       PWD:
       CYPRESS_SHARD:
       COMPOSE_PROJECT_NAME:
       TEX_LIVE_DOCKER_IMAGE:
       ALL_TEX_LIVE_DOCKER_IMAGES:
-      IMAGE_TAG_CE: ${IMAGE_TAG_CE:-sharelatex/sharelatex:latest}
-      IMAGE_TAG_PRO: ${IMAGE_TAG_PRO:-quay.io/sharelatex/sharelatex-pro:latest}
-    depends_on:
-      mongo:
-        condition: service_healthy
+      IMAGE_TAG_CE:
+      IMAGE_TAG_PRO:
     healthcheck:
       test: curl --fail http://localhost/status
       interval: 3s
@@ -131,7 +120,7 @@ services:
 
   saml:
     restart: always
-    image: gcr.io/overleaf-ops/saml-test
+    image: us-east1-docker.pkg.dev/overleaf-ops/ol-docker/saml-test
     environment:
       SAML_TEST_SP_ENTITY_ID: 'sharelatex-test-saml'
       SAML_BASE_URL_PATH: 'http://saml/simplesaml/'

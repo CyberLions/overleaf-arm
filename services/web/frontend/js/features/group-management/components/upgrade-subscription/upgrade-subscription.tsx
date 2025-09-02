@@ -1,26 +1,49 @@
 import getMeta from '@/utils/meta'
-import { postJSON } from '@/infrastructure/fetch-json'
+import { FetchError, postJSON } from '@/infrastructure/fetch-json'
 import { useTranslation, Trans } from 'react-i18next'
-import { Card, Row, Col } from 'react-bootstrap-5'
-import IconButton from '@/features/ui/components/bootstrap-5/icon-button'
-import Button from '@/features/ui/components/bootstrap-5/button'
+import { Card, Row, Col } from 'react-bootstrap'
+import IconButton from '@/shared/components/button/icon-button'
+import Button from '@/shared/components/button/button'
 import UpgradeSubscriptionPlanDetails from './upgrade-subscription-plan-details'
-import useAsync from '@/shared/hooks/use-async'
 import RequestStatus from '../request-status'
 import UpgradeSummary, {
   SubscriptionChange,
 } from './upgrade-subscription-upgrade-summary'
 import { debugConsole } from '@/utils/debugging'
+import { sendMB } from '../../../../infrastructure/event-tracking'
+import handleStripePaymentAction from '@/features/subscription/util/handle-stripe-payment-action'
+import { useState } from 'react'
 
 function UpgradeSubscription() {
   const { t } = useTranslation()
   const groupName = getMeta('ol-groupName')
   const preview = getMeta('ol-subscriptionChangePreview') as SubscriptionChange
-  const { isError, runAsync, isSuccess, isLoading } = useAsync()
-  const onSubmit = () => {
-    runAsync(postJSON('/user/subscription/group/upgrade-subscription')).catch(
-      debugConsole.error
-    )
+  const [isError, setIsError] = useState(false)
+  const [isLoading, setIsLoading] = useState(false)
+  const [isSuccess, setIsSuccess] = useState(false)
+  const onSubmit = async () => {
+    sendMB('flex-upgrade-form', {
+      action: 'click-upgrade-button',
+    })
+    setIsLoading(true)
+
+    try {
+      await postJSON('/user/subscription/group/upgrade-subscription')
+      sendMB('flex-upgrade-success')
+      setIsSuccess(true)
+    } catch (error) {
+      const { handled } = await handleStripePaymentAction(error as FetchError)
+      if (handled) {
+        sendMB('flex-upgrade-success')
+        setIsSuccess(true)
+        return
+      }
+      debugConsole.error(error)
+      sendMB('flex-upgrade-error')
+      setIsError(true)
+    } finally {
+      setIsLoading(false)
+    }
   }
 
   if (isSuccess) {
@@ -42,8 +65,17 @@ function UpgradeSubscription() {
         content={
           <Trans
             i18nKey="it_looks_like_that_didnt_work_you_can_try_again_or_get_in_touch"
-            // eslint-disable-next-line jsx-a11y/anchor-has-content, react/jsx-key
-            components={[<a href="/contact" />]}
+            components={[
+              // eslint-disable-next-line jsx-a11y/anchor-has-content, react/jsx-key
+              <a
+                href="/contact"
+                onClick={() => {
+                  sendMB('flex-upgrade-form', {
+                    action: 'click-get-in-touch-link',
+                  })
+                }}
+              />,
+            ]}
           />
         }
       />
@@ -96,13 +128,19 @@ function UpgradeSubscription() {
                 <a
                   href="/user/subscription/group/add-users"
                   className="me-auto"
+                  onClick={() => sendMB('flex-add-users')}
                 >
-                  {t('add_more_users_to_my_plan')}
+                  {t('add_more_licenses_to_my_plan')}
                 </a>
                 <Button
                   href="/user/subscription"
                   variant="secondary"
                   disabled={isLoading}
+                  onClick={() => {
+                    sendMB('flex-upgrade-form', {
+                      action: 'click-cancel-button',
+                    })
+                  }}
                 >
                   {t('cancel')}
                 </Button>

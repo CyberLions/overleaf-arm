@@ -32,18 +32,15 @@ async function home(req, res) {
       page: req.path,
     })
 
-    const homeVariant = await SplitTestHandler.promises.getAssignment(
+    const hotjarAssignment = await SplitTestHandler.promises.getAssignment(
       req,
       res,
-      'bs5-homepage'
+      'hotjar-marketing'
     )
-    const isBS5page = homeVariant.variant === 'enabled'
 
-    if (isBS5page) {
-      res.render('external/home/index')
-    } else {
-      res.render('external/home/bootstrap3/index')
-    }
+    res.render('external/home/index', {
+      shouldLoadHotjar: hotjarAssignment?.variant === 'enabled',
+    })
   } else {
     res.redirect('/login')
   }

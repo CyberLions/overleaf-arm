@@ -2,6 +2,7 @@
 import getMeta from '../utils/meta'
 import OError from '@overleaf/o-error'
 import { debugConsole } from '@/utils/debugging'
+import type { ErrorEvent } from '@sentry/types/types/event'
 
 const {
   sentryAllowedOriginRegex,
@@ -11,6 +12,24 @@ const {
 } = getMeta('ol-ExposedSettings')
 
 const reporterPromise = sentryDsn ? sentryReporter() : nullReporter()
+
+const isPropensityNetworkError = (err: ErrorEvent) => {
+  const errorBreadcrumbs = err.breadcrumbs?.filter(b => b.level === 'error')
+
+  if (!errorBreadcrumbs || errorBreadcrumbs.length !== 1) {
+    // don't ignore Propensity if there are more errors to report
+    return false
+  }
+
+  const breadcrumbUrl = errorBreadcrumbs[0]?.data?.url
+  return Boolean(
+    breadcrumbUrl &&
+      [
+        'https://analytics.propensity.com/',
+        'https://analytics.propensity-abm.com/',
+      ].some(url => breadcrumbUrl.startsWith(url))
+  )
+}
 
 function sentryReporter() {
   return (
@@ -47,6 +66,7 @@ function sentryReporter() {
             '10 $digest() iterations reached',
             // Ignore a frequent unhandled promise rejection
             /Non-Error promise rejection captured with keys: currentTarget, detail, isTrusted, target/,
+            /Non-Error promise rejection captured with keys: message, status/,
           ],
 
           denyUrls: [
@@ -70,6 +90,23 @@ function sentryReporter() {
                 ?.type === 'UNSTABLE_editor:extensions'
             ) {
               return null // Block the event from sending
+            }
+
+            // Do not send link-sharing token to Sentry
+            if (event.request?.headers?.Referer) {
+              const refererUrl = new URL(event.request.headers.Referer)
+
+              if (
+                refererUrl.hostname === window.location.hostname &&
+                refererUrl.pathname.startsWith('/read/')
+              ) {
+                refererUrl.pathname = '/read/'
+                event.request.headers.Referer = refererUrl.toString()
+              }
+            }
+
+            if (isPropensityNetworkError(event)) {
+              return null
             }
 
             return event

@@ -1,7 +1,7 @@
 import { memo, useCallback } from 'react'
 import { UpdateRange, Version } from '../../services/types/update'
 import TagTooltip from './tag-tooltip'
-import { formatTimeBasedOnYear } from '../../../utils/format-date'
+import { FormatTimeBasedOnYear } from '@/shared/components/format-time-based-on-year'
 import HistoryDropdown from './dropdown/history-dropdown'
 import HistoryVersionDetails from './history-version-details'
 import { LoadedLabel } from '../../services/types/label'
@@ -13,7 +13,6 @@ import { ItemSelectionState } from '../../utils/history-details'
 import CompareVersionDropdown from './dropdown/compare-version-dropdown'
 import { CompareVersionDropdownContentLabelsList } from './dropdown/compare-version-dropdown-content'
 import HistoryDropdownContent from '@/features/history/components/change-list/dropdown/history-dropdown-content'
-import { bsVersion } from '@/features/utils/bootstrap-5'
 
 type LabelListItemProps = {
   version: Version
@@ -48,10 +47,14 @@ function LabelListItem({
 }: LabelListItemProps) {
   const { t } = useTranslation()
 
-  // first label
-  const fromVTimestamp = Date.parse(labels[labels.length - 1].created_at)
-  // most recent label
-  const toVTimestamp = Date.parse(labels[0].created_at)
+  // first label - use the actual version timestamp, fallback to created_at if not available
+  const fromLabel = labels[labels.length - 1]
+  const fromVTimestamp =
+    fromLabel.lastUpdatedTimestamp ?? Date.parse(fromLabel.created_at)
+  // most recent label - use the actual version timestamp, fallback to created_at if not available
+  const toLabel = labels[0]
+  const toVTimestamp =
+    toLabel.lastUpdatedTimestamp ?? Date.parse(toLabel.created_at)
 
   const updateRange: UpdateRange = {
     fromV: version,
@@ -97,10 +100,7 @@ function LabelListItem({
         ) : null}
       </HistoryDropdown>
       {selectionState !== 'selected' ? (
-        <div
-          data-testid="compare-icon-version"
-          className={bsVersion({ bs3: 'pull-right', bs5: 'float-end' })}
-        >
+        <div data-testid="compare-icon-version" className="float-end">
           {selectionState !== 'withinSelected' ? (
             <CompareItems
               updateRange={updateRange}
@@ -145,7 +145,7 @@ function LabelListItem({
                 data-testid="history-version-metadata-time"
               >
                 {t('last_edit')}{' '}
-                {formatTimeBasedOnYear(label.lastUpdatedTimestamp)}
+                <FormatTimeBasedOnYear date={label.lastUpdatedTimestamp} />
               </time>
             )}
           </div>

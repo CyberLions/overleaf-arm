@@ -54,6 +54,10 @@ export async function getThreads(context) {
   return await callMessageHttpController(context, _getAllThreads)
 }
 
+export async function getThread(context) {
+  return await callMessageHttpController(context, _getThread)
+}
+
 export async function resolveThread(context) {
   return await callMessageHttpController(context, _resolveThread)
 }
@@ -72,6 +76,10 @@ export async function editMessage(context) {
 
 export async function deleteMessage(context) {
   return await callMessageHttpController(context, _deleteMessage)
+}
+
+export async function deleteUserMessage(context) {
+  return await callMessageHttpController(context, _deleteUserMessage)
 }
 
 export async function getResolvedThreadIds(context) {
@@ -140,6 +148,29 @@ const _generateThreadData = async (req, res) => {
   res.json(threadData)
 }
 
+const _getThread = async (req, res) => {
+  const { projectId, threadId } = req.params
+  logger.debug({ projectId, threadId }, 'getting specific thread')
+  try {
+    const room = await ThreadManager.findThread(projectId, threadId)
+    const messages = await MessageManager.findAllMessagesInRooms([room._id])
+    const threads = MessageFormatter.groupMessagesByThreads([room], messages)
+
+    const thread = threads[threadId] || null
+    if (!thread) {
+      res.status(404)
+      return
+    }
+    res.json(thread)
+  } catch (error) {
+    if (error instanceof ThreadManager.MissingThreadError) {
+      res.status(404)
+      return
+    }
+    throw error
+  }
+}
+
 const _resolveThread = async (req, res) => {
   const { projectId, threadId } = req.params
   const { user_id: userId } = req.body
@@ -187,6 +218,13 @@ const _deleteMessage = async (req, res) => {
   logger.debug({ projectId, threadId, messageId }, 'deleting message')
   const room = await ThreadManager.findOrCreateThread(projectId, threadId)
   await MessageManager.deleteMessage(room._id, messageId)
+  res.status(204)
+}
+
+const _deleteUserMessage = async (req, res) => {
+  const { projectId, threadId, userId, messageId } = req.params
+  const room = await ThreadManager.findOrCreateThread(projectId, threadId)
+  await MessageManager.deleteUserMessage(userId, room._id, messageId)
   res.status(204)
 }
 

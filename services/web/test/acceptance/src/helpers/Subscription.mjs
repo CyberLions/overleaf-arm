@@ -24,6 +24,8 @@ class PromisifiedSubscription {
     this.features = options.features
     this.ssoConfig = options.ssoConfig
     this.groupPolicy = options.groupPolicy
+    this.addOns = options.addOns
+    this.paymentProvider = options.paymentProvider
   }
 
   async ensureExists() {
@@ -41,6 +43,18 @@ class PromisifiedSubscription {
 
   async get() {
     return await db.subscriptions.findOne({ _id: new ObjectId(this._id) })
+  }
+
+  async getSSOConfig() {
+    const subscription = await this.get()
+
+    if (!subscription.ssoConfig) {
+      return
+    }
+
+    return await db.ssoConfigs.findOne({
+      _id: new ObjectId(subscription.ssoConfig),
+    })
   }
 
   async getWithGroupPolicy() {
@@ -71,7 +85,14 @@ class PromisifiedSubscription {
   }
 
   async enableManagedUsers() {
-    await Modules.promises.hooks.fire('enableManagedUsers', this._id)
+    await Modules.promises.hooks.fire('enableManagedUsers', this._id, {
+      initiatorId: this.admin_id,
+      ipAddress: '123.456.789.0',
+    })
+  }
+
+  async disableManagedUsers() {
+    await Modules.promises.hooks.fire('disableManagedUsers', this._id)
   }
 
   async enableFeatureSSO() {
@@ -124,7 +145,11 @@ class PromisifiedSubscription {
     return await Modules.promises.hooks.fire(
       'enrollInManagedSubscription',
       user._id,
-      subscription
+      subscription,
+      {
+        initiatorId: user._id,
+        ipAddress: '0:0:0:0',
+      }
     )
   }
 

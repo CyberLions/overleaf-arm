@@ -57,6 +57,7 @@ describe('TpdsUpdateSender', function () {
           url: projectHistoryUrl,
         },
       },
+      filestoreMigrationLevel: true,
     }
     const getUsers = sinon.stub()
     getUsers

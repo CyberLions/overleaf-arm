@@ -62,6 +62,11 @@ describe('ProjectController', function () {
         getUsersSubscription: sinon.stub().resolves(),
       },
     }
+    this.SubscriptionController = {
+      promises: {
+        getRecommendedCurrency: sinon.stub().resolves({ currency: 'USD' }),
+      },
+    }
     this.LimitationsManager = {
       hasPaidSubscription: sinon.stub(),
       promises: {
@@ -177,6 +182,7 @@ describe('ProjectController', function () {
       promises: {
         getAssignment: sinon.stub().resolves({ variant: 'default' }),
         getAssignmentForUser: sinon.stub().resolves({ variant: 'default' }),
+        hasUserBeenAssignedToVariant: sinon.stub().resolves(false),
       },
       getAssignment: sinon.stub().yields(null, { variant: 'default' }),
     }
@@ -194,9 +200,6 @@ describe('ProjectController', function () {
       promises: {
         getCurrentAffiliations: sinon.stub().resolves([]),
       },
-    }
-    this.SubscriptionViewModelBuilder = {
-      getBestSubscription: sinon.stub().yields(null, { type: 'free' }),
     }
     this.SurveyHandler = {
       getSurvey: sinon.stub().yields(null, {}),
@@ -231,9 +234,11 @@ describe('ProjectController', function () {
         '../User/UserController': this.UserController,
         './ProjectHelper': this.ProjectHelper,
         '../Subscription/SubscriptionLocator': this.SubscriptionLocator,
+        '../Subscription/SubscriptionController': this.SubscriptionController,
         '../Subscription/LimitationsManager': this.LimitationsManager,
         '../Tags/TagsHandler': this.TagsHandler,
         '../../models/User': { User: this.UserModel },
+        '../../models/Subscription': {},
         '../Authorization/AuthorizationManager': this.AuthorizationManager,
         '../InactiveData/InactiveProjectManager': this.InactiveProjectManager,
         './ProjectUpdateHandler': this.ProjectUpdateHandler,
@@ -296,6 +301,7 @@ describe('ProjectController', function () {
         translate() {},
       },
       ip: '192.170.18.1',
+      capabilitySet: new Set(['chat']),
     }
     this.res = {
       locals: {
@@ -376,6 +382,7 @@ describe('ProjectController', function () {
 
   describe('updateProjectAdminSettings', function () {
     it('should update the public access level', function (done) {
+      this.Features.hasFeature.withArgs('link-sharing').returns(true)
       this.EditorController.promises.setPublicAccessLevel = sinon
         .stub()
         .resolves()
@@ -393,6 +400,7 @@ describe('ProjectController', function () {
     })
 
     it('should record the change in the project audit log', function (done) {
+      this.Features.hasFeature.withArgs('link-sharing').returns(true)
       this.EditorController.promises.setPublicAccessLevel = sinon
         .stub()
         .resolves()
@@ -412,6 +420,24 @@ describe('ProjectController', function () {
             }
           )
           .should.equal(true)
+        done()
+      }
+      this.ProjectController.updateProjectAdminSettings(this.req, this.res)
+    })
+
+    it('should refuse to update the public access level when link sharing is disabled', function (done) {
+      this.Features.hasFeature.withArgs('link-sharing').returns(false)
+      this.EditorController.promises.setPublicAccessLevel = sinon
+        .stub()
+        .resolves()
+      this.req.body = {
+        publicAccessLevel: 'readOnly',
+      }
+      this.res.sendStatus = code => {
+        this.EditorController.promises.setPublicAccessLevel.called.should.equal(
+          false
+        )
+        code.should.equal(403) // Forbidden
         done()
       }
       this.ProjectController.updateProjectAdminSettings(this.req, this.res)
@@ -563,6 +589,21 @@ describe('ProjectController', function () {
     it('should render the project/ide-react page', function (done) {
       this.res.render = (pageName, opts) => {
         pageName.should.equal('project/ide-react')
+        done()
+      }
+      this.ProjectController.loadEditor(this.req, this.res)
+    })
+
+    it('should redirect to domain capture page', function (done) {
+      this.Features.hasFeature.withArgs('saas').returns(true)
+      this.SplitTestHandler.promises.getAssignment
+        .withArgs(this.req, this.res, 'domain-capture-redirect')
+        .resolves({ variant: 'enabled' })
+      this.Modules.promises.hooks.fire
+        .withArgs('findDomainCaptureGroupUserCouldBePartOf', this.user._id)
+        .resolves([{ _id: new ObjectId(), managedUsersEnabled: true }])
+      this.res.redirect = url => {
+        url.should.equal('/domain-capture')
         done()
       }
       this.ProjectController.loadEditor(this.req, this.res)
@@ -1031,105 +1072,65 @@ describe('ProjectController', function () {
       })
     })
 
-    describe('link sharing changes active', function () {
+    describe('when user is a read write token member (and not already a named editor)', function () {
       beforeEach(function () {
-        this.SplitTestHandler.promises.getAssignmentForUser.callsFake(
-          async (userId, test) => {
-            if (test === 'link-sharing-warning') {
-              return { variant: 'active' }
-            }
-          }
+        this.CollaboratorsGetter.promises.userIsTokenMember.resolves(true)
+        this.CollaboratorsGetter.promises.userIsReadWriteTokenMember.resolves(
+          true
+        )
+        this.CollaboratorsGetter.promises.isUserInvitedReadWriteMemberOfProject.resolves(
+          false
         )
       })
 
-      describe('when user is a read write token member (and not already a named editor)', function () {
-        beforeEach(function () {
-          this.CollaboratorsGetter.promises.userIsTokenMember.resolves(true)
-          this.CollaboratorsGetter.promises.userIsReadWriteTokenMember.resolves(
-            true
-          )
-          this.CollaboratorsGetter.promises.isUserInvitedReadWriteMemberOfProject.resolves(
-            false
-          )
-        })
-
-        it('should redirect to the sharing-updates page', function (done) {
-          this.res.redirect = url => {
-            expect(url).to.equal(`/project/${this.project_id}/sharing-updates`)
-            done()
-          }
-          this.ProjectController.loadEditor(this.req, this.res)
-        })
-      })
-
-      describe('when user is a read write token member but also a named editor', function () {
-        beforeEach(function () {
-          this.CollaboratorsGetter.promises.userIsTokenMember.resolves(true)
-          this.CollaboratorsGetter.promises.userIsReadWriteTokenMember.resolves(
-            true
-          )
-          this.CollaboratorsGetter.promises.isUserInvitedReadWriteMemberOfProject.resolves(
-            true
-          )
-        })
-
-        it('should not redirect to the sharing-updates page, and should load the editor', function (done) {
-          this.res.render = (pageName, opts) => {
-            done()
-          }
-          this.ProjectController.loadEditor(this.req, this.res)
-        })
+      it('should redirect to the sharing-updates page', function (done) {
+        this.res.redirect = url => {
+          expect(url).to.equal(`/project/${this.project_id}/sharing-updates`)
+          done()
+        }
+        this.ProjectController.loadEditor(this.req, this.res)
       })
     })
 
-    describe('link sharing enforcement', function () {
-      describe('when not active (default)', function () {
-        beforeEach(function () {
-          this.SplitTestHandler.promises.getAssignmentForUser.callsFake(
-            async (userId, test) => {
-              if (test === 'link-sharing-warning') {
-                return { variant: 'active' }
-              } else if (test === 'link-sharing-enforcement') {
-                return { variant: 'default' }
-              }
-            }
-          )
-        })
-
-        it('should not call the collaborator limit enforcement check', function (done) {
-          this.res.render = (pageName, opts) => {
-            this.Modules.promises.hooks.fire.should.not.have.been.calledWith(
-              'enforceCollaboratorLimit'
-            )
-            done()
-          }
-          this.ProjectController.loadEditor(this.req, this.res)
-        })
+    describe('when user is a read write token member but also a named editor', function () {
+      beforeEach(function () {
+        this.CollaboratorsGetter.promises.userIsTokenMember.resolves(true)
+        this.CollaboratorsGetter.promises.userIsReadWriteTokenMember.resolves(
+          true
+        )
+        this.CollaboratorsGetter.promises.isUserInvitedReadWriteMemberOfProject.resolves(
+          true
+        )
       })
 
-      describe('when active', function () {
-        beforeEach(function () {
-          this.SplitTestHandler.promises.getAssignmentForUser.callsFake(
-            async (userId, test) => {
-              if (test === 'link-sharing-warning') {
-                return { variant: 'active' }
-              } else if (test === 'link-sharing-enforcement') {
-                return { variant: 'active' }
-              }
-            }
-          )
-        })
+      it('should not redirect to the sharing-updates page, and should load the editor', function (done) {
+        this.res.render = (pageName, opts) => {
+          done()
+        }
+        this.ProjectController.loadEditor(this.req, this.res)
+      })
+    })
 
-        it('should call the collaborator limit enforcement check', function (done) {
-          this.res.render = (pageName, opts) => {
-            this.Modules.promises.hooks.fire.should.have.been.calledWith(
-              'enforceCollaboratorLimit',
-              this.project_id
-            )
-            done()
-          }
-          this.ProjectController.loadEditor(this.req, this.res)
-        })
+    it('should call the collaborator limit enforcement check', function (done) {
+      this.res.render = (pageName, opts) => {
+        this.Modules.promises.hooks.fire.should.have.been.calledWith(
+          'enforceCollaboratorLimit',
+          this.project_id
+        )
+        done()
+      }
+      this.ProjectController.loadEditor(this.req, this.res)
+    })
+
+    describe('capabilitySet', function () {
+      it('should be passed as an array when loading the editor', function (done) {
+        this.Features.hasFeature = sinon.stub().withArgs('chat').returns(false)
+
+        this.res.render = (pageName, opts) => {
+          expect(opts.capabilities).to.deep.equal(['chat'])
+          done()
+        }
+        this.ProjectController.loadEditor(this.req, this.res)
       })
     })
   })

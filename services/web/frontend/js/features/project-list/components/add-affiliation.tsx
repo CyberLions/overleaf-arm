@@ -2,8 +2,7 @@ import { useTranslation } from 'react-i18next'
 import { useProjectListContext } from '../context/project-list-context'
 import getMeta from '../../../utils/meta'
 import classNames from 'classnames'
-import OLButton from '@/features/ui/components/ol/ol-button'
-import { useIsDsNav } from '@/features/project-list/components/use-is-ds-nav'
+import OLButton from '@/shared/components/ol/ol-button'
 
 export function useAddAffiliation() {
   const { totalProjectsCount } = useProjectListContext()
@@ -22,7 +21,6 @@ type AddAffiliationProps = {
 function AddAffiliation({ className }: AddAffiliationProps) {
   const { t } = useTranslation()
   const { show } = useAddAffiliation()
-  const isDsNav = useIsDsNav()
 
   if (!show) {
     return null
@@ -32,9 +30,7 @@ function AddAffiliation({ className }: AddAffiliationProps) {
 
   return (
     <div className={classes}>
-      <p className={isDsNav ? 'text-muted' : undefined}>
-        {t('are_you_affiliated_with_an_institution')}
-      </p>
+      <p>{t('are_you_affiliated_with_an_institution')}</p>
       <OLButton variant="secondary" href="/user/settings">
         {t('add_affiliation')}
       </OLButton>

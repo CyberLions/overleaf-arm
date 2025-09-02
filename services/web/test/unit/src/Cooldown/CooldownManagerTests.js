@@ -1,180 +1,57 @@
-/* eslint-disable
-    n/handle-callback-err,
-    max-len,
-    no-return-assign,
-*/
-// TODO: This file was created by bulk-decaffeinate.
-// Fix any style issues and re-enable lint.
-/*
- * decaffeinate suggestions:
- * DS102: Remove unnecessary code created because of implicit returns
- * Full docs: https://github.com/decaffeinate/decaffeinate/blob/master/docs/suggestions.md
- */
-const SandboxedModule = require('sandboxed-module')
-const sinon = require('sinon')
 const { expect } = require('chai')
-const modulePath = require('path').join(
-  __dirname,
-  '../../../../app/src/Features/Cooldown/CooldownManager'
-)
+const { ObjectId } = require('mongodb-legacy')
+const CooldownManager = require('../../../../app/src/Features/Cooldown/CooldownManager')
+const {
+  cleanupTestRedis,
+} = require('../../../../app/src/infrastructure/RedisWrapper')
 
 describe('CooldownManager', function () {
+  beforeEach(cleanupTestRedis)
+
   beforeEach(function () {
-    this.projectId = 'abcdefg'
-    this.rclient = { set: sinon.stub(), get: sinon.stub() }
-    this.RedisWrapper = { client: () => this.rclient }
-    return (this.CooldownManager = SandboxedModule.require(modulePath, {
-      requires: {
-        '../../infrastructure/RedisWrapper': this.RedisWrapper,
-      },
-    }))
+    this.project1Id = new ObjectId().toString()
+    this.project2Id = new ObjectId().toString()
   })
 
   describe('_buildKey', function () {
     it('should build a properly formatted redis key', function () {
-      return expect(this.CooldownManager._buildKey('ABC')).to.equal(
-        'Cooldown:{ABC}'
-      )
+      expect(CooldownManager._buildKey('ABC')).to.equal('Cooldown:{ABC}')
     })
   })
 
   describe('isProjectOnCooldown', function () {
-    beforeEach(function () {
-      return (this.call = cb => {
-        return this.CooldownManager.isProjectOnCooldown(this.projectId, cb)
+    describe('when no project is on cooldown', function () {
+      it('returns false for project 1', async function () {
+        const result = await CooldownManager.promises.isProjectOnCooldown(
+          this.project1Id
+        )
+        expect(result).to.be.false
+      })
+
+      it('returns false for project 2', async function () {
+        const result = await CooldownManager.promises.isProjectOnCooldown(
+          this.project2Id
+        )
+        expect(result).to.be.false
       })
     })
-
-    describe('when project is on cooldown', function () {
-      beforeEach(function () {
-        return (this.rclient.get = sinon.stub().callsArgWith(1, null, '1'))
+    describe('when project 1 is on cooldown', function () {
+      beforeEach(async function () {
+        await CooldownManager.promises.putProjectOnCooldown(this.project1Id)
       })
 
-      it('should fetch key from redis', function (done) {
-        return this.call((err, result) => {
-          this.rclient.get.callCount.should.equal(1)
-          this.rclient.get.calledWith('Cooldown:{abcdefg}').should.equal(true)
-          return done()
-        })
+      it('returns true for project 1', async function () {
+        const result = await CooldownManager.promises.isProjectOnCooldown(
+          this.project1Id
+        )
+        expect(result).to.be.true
       })
 
-      it('should not produce an error', function (done) {
-        return this.call((err, result) => {
-          expect(err).to.equal(null)
-          return done()
-        })
-      })
-
-      it('should produce a true result', function (done) {
-        return this.call((err, result) => {
-          expect(result).to.equal(true)
-          return done()
-        })
-      })
-    })
-
-    describe('when project is not on cooldown', function () {
-      beforeEach(function () {
-        return (this.rclient.get = sinon.stub().callsArgWith(1, null, null))
-      })
-
-      it('should fetch key from redis', function (done) {
-        return this.call((err, result) => {
-          this.rclient.get.callCount.should.equal(1)
-          this.rclient.get.calledWith('Cooldown:{abcdefg}').should.equal(true)
-          return done()
-        })
-      })
-
-      it('should not produce an error', function (done) {
-        return this.call((err, result) => {
-          expect(err).to.equal(null)
-          return done()
-        })
-      })
-
-      it('should produce a false result', function (done) {
-        return this.call((err, result) => {
-          expect(result).to.equal(false)
-          return done()
-        })
-      })
-    })
-
-    describe('when rclient.get produces an error', function () {
-      beforeEach(function () {
-        return (this.rclient.get = sinon
-          .stub()
-          .callsArgWith(1, new Error('woops')))
-      })
-
-      it('should fetch key from redis', function (done) {
-        return this.call((err, result) => {
-          this.rclient.get.callCount.should.equal(1)
-          this.rclient.get.calledWith('Cooldown:{abcdefg}').should.equal(true)
-          return done()
-        })
-      })
-
-      it('should produce an error', function (done) {
-        return this.call((err, result) => {
-          expect(err).to.not.equal(null)
-          expect(err).to.be.instanceof(Error)
-          return done()
-        })
-      })
-    })
-  })
-
-  describe('putProjectOnCooldown', function () {
-    beforeEach(function () {
-      return (this.call = cb => {
-        return this.CooldownManager.putProjectOnCooldown(this.projectId, cb)
-      })
-    })
-
-    describe('when rclient.set does not produce an error', function () {
-      beforeEach(function () {
-        return (this.rclient.set = sinon.stub().callsArgWith(4, null))
-      })
-
-      it('should set a key in redis', function (done) {
-        return this.call(err => {
-          this.rclient.set.callCount.should.equal(1)
-          this.rclient.set.calledWith('Cooldown:{abcdefg}').should.equal(true)
-          return done()
-        })
-      })
-
-      it('should not produce an error', function (done) {
-        return this.call(err => {
-          expect(err).to.equal(null)
-          return done()
-        })
-      })
-    })
-
-    describe('when rclient.set produces an error', function () {
-      beforeEach(function () {
-        return (this.rclient.set = sinon
-          .stub()
-          .callsArgWith(4, new Error('woops')))
-      })
-
-      it('should set a key in redis', function (done) {
-        return this.call(err => {
-          this.rclient.set.callCount.should.equal(1)
-          this.rclient.set.calledWith('Cooldown:{abcdefg}').should.equal(true)
-          return done()
-        })
-      })
-
-      it('produce an error', function (done) {
-        return this.call(err => {
-          expect(err).to.not.equal(null)
-          expect(err).to.be.instanceof(Error)
-          return done()
-        })
+      it('returns false for project 2', async function () {
+        const result = await CooldownManager.promises.isProjectOnCooldown(
+          this.project2Id
+        )
+        expect(result).to.be.false
       })
     })
   })

@@ -2,16 +2,30 @@
 # Instead run bin/update_build_scripts from
 # https://github.com/overleaf/internal/
 
-version: "2.3"
+volumes:
+  minio-certs:
 
 services:
   test_unit:
     image: ci/$PROJECT_NAME:$BRANCH_NAME-$BUILD_NUMBER
     user: node
+    volumes:
+      - ../../bin/shared/wait_for_it:/overleaf/bin/shared/wait_for_it
+    entrypoint: /overleaf/bin/shared/wait_for_it mongo:27017 --timeout=60 --
     command: npm run test:unit:_run
     environment:
+      MONGO_CONNECTION_STRING: mongodb://mongo/test-overleaf
       NODE_ENV: test
       NODE_OPTIONS: "--unhandled-rejections=strict"
+      REDIS_HOST: redis_test
+      QUEUES_REDIS_HOST: redis_test
+      HISTORY_REDIS_HOST: redis_test
+      ANALYTICS_QUEUES_REDIS_HOST: redis_test
+    depends_on:
+      mongo:
+        condition: service_started
+      redis_test:
+        condition: service_healthy
 
 
   test_acceptance:
@@ -19,6 +33,10 @@ services:
     image: ci/$PROJECT_NAME:$BRANCH_NAME-$BUILD_NUMBER
     environment:
       ELASTIC_SEARCH_DSN: es:9200
+      REDIS_HOST: redis_test
+      QUEUES_REDIS_HOST: redis_test
+      HISTORY_REDIS_HOST: redis_test
+      ANALYTICS_QUEUES_REDIS_HOST: redis_test
       MONGO_HOST: mongo
       POSTGRES_HOST: postgres
       AWS_S3_ENDPOINT: https://minio:9000
@@ -34,9 +52,12 @@ services:
       NODE_ENV: test
       NODE_OPTIONS: "--unhandled-rejections=strict"
     volumes:
-      - ./test/acceptance/certs:/certs
+      - minio-certs:/certs
+      - ../../bin/shared/wait_for_it:/overleaf/bin/shared/wait_for_it
     depends_on:
       mongo:
+        condition: service_started
+      redis_test:
         condition: service_healthy
       postgres:
         condition: service_healthy
@@ -49,6 +70,7 @@ services:
       gcs:
         condition: service_healthy
     user: node
+    entrypoint: /overleaf/bin/shared/wait_for_it mongo:27017 --timeout=60 --
     command: npm run test:acceptance
 
 
@@ -59,46 +81,62 @@ services:
       - ./:/tmp/build/
     command: tar -czf /tmp/build/build.tar.gz --exclude=build.tar.gz --exclude-vcs .
     user: root
-  mongo:
-    image: mongo:6.0.13
-    command: --replSet overleaf
+  redis_test:
+    image: redis:7.4.3
     healthcheck:
-      test: "mongosh --quiet localhost/test --eval 'quit(db.runCommand({ ping: 1 }).ok ? 0 : 1)'"
+      test: ping="$$(redis-cli ping)" && [ "$$ping" = 'PONG' ]
       interval: 1s
       retries: 20
+
+  mongo:
+    image: mongo:8.0.11
+    command: --replSet overleaf
+    volumes:
+      - ../../bin/shared/mongodb-init-replica-set.js:/docker-entrypoint-initdb.d/mongodb-init-replica-set.js
+      - ../../bin/shared/mongodb-docker-entrypoint-wait.sh:/mongodb-docker-entrypoint-wait.sh
+    entrypoint: /mongodb-docker-entrypoint-wait.sh
+    environment:
+      MONGO_INITDB_DATABASE: sharelatex
+    extra_hosts:
+      # Required when using the automatic database setup for initializing the
+      # replica set. This override is not needed when running the setup after
+      # starting up mongo.
+      - mongo:127.0.0.1
   postgres:
     image: postgres:10
     environment:
       POSTGRES_USER: overleaf
       POSTGRES_PASSWORD: overleaf
       POSTGRES_DB: overleaf-history-v1-test
+    volumes:
+      - ./test/acceptance/pg-init/:/docker-entrypoint-initdb.d/
     healthcheck:
       test: pg_isready --quiet
       interval: 1s
       retries: 20
 
   certs:
-    image: node:20.18.0
+    build:
+      dockerfile_inline: |
+        FROM node:22.18.0
+        RUN wget -O /certgen "https://github.com/minio/certgen/releases/download/v1.3.0/certgen-linux-$(dpkg --print-architecture)"
+        RUN chmod +x /certgen
     volumes:
-      - ./test/acceptance/certs:/certs
+      - minio-certs:/certs
     working_dir: /certs
     entrypoint: sh
     command:
       - '-cex'
       - |
-        if [ ! -f ./certgen ]; then
-          wget -O ./certgen "https://github.com/minio/certgen/releases/download/v1.3.0/certgen-linux-$(dpkg --print-architecture)"
-          chmod +x ./certgen
-        fi
         if [ ! -f private.key ] || [ ! -f public.crt ]; then
-          ./certgen -host minio
+          /certgen -host minio
         fi
 
   minio:
     image: minio/minio:RELEASE.2024-10-13T13-34-11Z
     command: server /data
     volumes:
-      - ./test/acceptance/certs:/root/.minio/certs
+      - minio-certs:/root/.minio/certs
     environment:
       MINIO_ROOT_USER: MINIO_ROOT_USER
       MINIO_ROOT_PASSWORD: MINIO_ROOT_PASSWORD
@@ -114,7 +152,7 @@ services:
         condition: service_started
     image: minio/mc:RELEASE.2024-10-08T09-37-26Z
     volumes:
-      - ./test/acceptance/certs:/root/.mc/certs/CAs
+      - minio-certs:/root/.mc/certs/CAs
     entrypoint: sh
     command:
       - '-cex'

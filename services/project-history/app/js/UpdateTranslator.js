@@ -7,7 +7,7 @@ import * as OperationsCompressor from './OperationsCompressor.js'
 import { isInsert, isRetain, isDelete, isComment } from './Utils.js'
 
 /**
- * @import { AddDocUpdate, AddFileUpdate, DeleteCommentUpdate, Op, RawScanOp } from './types'
+ * @import { AddDocUpdate, AddFileUpdate, DeleteCommentUpdate, HistoryOTEditOperationUpdate, Op, RawScanOp } from './types'
  * @import { RenameUpdate, TextUpdate, TrackingDirective, TrackingProps } from './types'
  * @import { SetCommentStateUpdate, SetFileMetadataOperation, Update, UpdateWithBlob } from './types'
  */
@@ -60,6 +60,16 @@ function _convertToChange(projectId, updateWithBlob) {
     }
     operations = [op]
     projectVersion = update.version
+  } else if (isHistoryOTEditOperationUpdate(update)) {
+    let { pathname } = update.meta
+    pathname = _convertPathname(pathname)
+    if (update.v != null) {
+      v2DocVersions[update.doc] = { pathname, v: update.v }
+    }
+    operations = update.op.map(op => {
+      // Turn EditOperation into EditFileOperation by adding the pathname field.
+      return { pathname, ...op }
+    })
   } else if (isTextUpdate(update)) {
     const docLength = update.meta.history_doc_length ?? update.meta.doc_length
     let pathname = update.meta.pathname
@@ -69,6 +79,12 @@ function _convertToChange(projectId, updateWithBlob) {
     // convert ops
     for (const op of update.op) {
       builder.addOp(op, update)
+    }
+    // add doc hash if present
+    if (update.meta.doc_hash != null) {
+      // This will commit the text operation that the builder is currently
+      // building and set the contentHash property.
+      builder.commitTextOperation({ contentHash: update.meta.doc_hash })
     }
     operations = builder.finish()
     // add doc version information if present
@@ -188,6 +204,22 @@ export function isTextUpdate(update) {
   )
 }
 
+/**
+ * @param {Update} update
+ * @returns {update is HistoryOTEditOperationUpdate}
+ */
+export function isHistoryOTEditOperationUpdate(update) {
+  return (
+    'doc' in update &&
+    update.doc != null &&
+    'op' in update &&
+    update.op != null &&
+    'pathname' in update.meta &&
+    update.meta.pathname != null &&
+    Core.EditOperationBuilder.isValid(update.op[0])
+  )
+}
+
 export function isProjectStructureUpdate(update) {
   return isAddUpdate(update) || _isRenameUpdate(update)
 }
@@ -285,8 +317,8 @@ class OperationsBuilder {
     const pos = Math.min(op.hpos ?? op.p, this.docLength)
 
     if (isComment(op)) {
-      // Close the current text operation
-      this.pushTextOperation()
+      // Commit the current text operation
+      this.commitTextOperation()
 
       // Add a comment operation
       const commentLength = op.hlen ?? op.c.length
@@ -307,7 +339,7 @@ class OperationsBuilder {
     }
 
     if (pos < this.cursor) {
-      this.pushTextOperation()
+      this.commitTextOperation()
       // At this point, this.cursor === 0 and we can continue
     }
 
@@ -450,23 +482,32 @@ class OperationsBuilder {
     this.docLength -= length
   }
 
-  pushTextOperation() {
-    if (this.textOperation.length > 0)
-      if (this.cursor < this.docLength) {
-        this.retain(this.docLength - this.cursor)
-      }
+  /**
+   * Finalize the current text operation and push it to the queue
+   *
+   * @param {object} [opts]
+   * @param {string} [opts.contentHash]
+   */
+  commitTextOperation(opts = {}) {
+    if (this.textOperation.length > 0 && this.cursor < this.docLength) {
+      this.retain(this.docLength - this.cursor)
+    }
     if (this.textOperation.length > 0) {
-      this.operations.push({
+      const operation = {
         pathname: this.pathname,
         textOperation: this.textOperation,
-      })
+      }
+      if (opts.contentHash != null) {
+        operation.contentHash = opts.contentHash
+      }
+      this.operations.push(operation)
       this.textOperation = []
     }
     this.cursor = 0
   }
 
   finish() {
-    this.pushTextOperation()
+    this.commitTextOperation()
     return this.operations
   }
 }

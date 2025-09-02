@@ -118,7 +118,11 @@ async function requestReset(req, res, next) {
     OError.tag(err, 'failed to generate and email password reset token', {
       email,
     })
-    if (err.message === 'user does not have permission for change-password') {
+
+    if (
+      err.message ===
+      'user does not have one or more permissions within change-password'
+    ) {
       return res.status(403).json({
         message: {
           key: 'no-password-allowed-due-to-sso',
@@ -191,19 +195,21 @@ async function renderSetPasswordForm(req, res, next) {
   })
 }
 
-export default {
-  renderRequestResetForm(req, res) {
-    const errorQuery = req.query.error
-    let error = null
-    if (errorQuery === 'token_expired') {
-      error = 'password_reset_token_expired'
-    }
-    res.render('user/passwordReset', {
-      title: 'reset_password',
-      error,
-    })
-  },
+async function renderRequestResetForm(req, res) {
+  const errorQuery = req.query.error
+  let error = null
+  if (errorQuery === 'token_expired') {
+    error = 'password_reset_token_expired'
+  }
 
+  res.render('user/passwordReset', {
+    title: 'reset_password',
+    error,
+  })
+}
+
+export default {
+  renderRequestResetForm: expressify(renderRequestResetForm),
   requestReset: expressify(requestReset),
   renderSetPasswordForm: expressify(renderSetPasswordForm),
   setNewUserPassword: expressify(setNewUserPassword),

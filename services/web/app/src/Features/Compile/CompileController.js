@@ -1,5 +1,4 @@
-let CompileController
-const { URL, URLSearchParams } = require('url')
+const { URL } = require('url')
 const { pipeline } = require('stream/promises')
 const { Cookie } = require('tough-cookie')
 const OError = require('@overleaf/o-error')
@@ -17,7 +16,7 @@ const ClsiCookieManager = require('./ClsiCookieManager')(
 const Path = require('path')
 const AnalyticsManager = require('../Analytics/AnalyticsManager')
 const SplitTestHandler = require('../SplitTests/SplitTestHandler')
-const { callbackify } = require('@overleaf/promise-utils')
+const { expressify } = require('@overleaf/promise-utils')
 const {
   fetchStreamWithResponse,
   RequestFailedError,
@@ -34,17 +33,19 @@ function getOutputFilesArchiveSpecification(projectId, userId, buildId) {
   const fileName = 'output.zip'
   return {
     path: fileName,
-    url: CompileController._getFileUrl(projectId, userId, buildId, fileName),
+    url: _CompileController._getFileUrl(projectId, userId, buildId, fileName),
     type: 'zip',
   }
 }
 
-function getImageNameForProject(projectId, callback) {
-  ProjectGetter.getProject(projectId, { imageName: 1 }, (err, project) => {
-    if (err) return callback(err)
-    if (!project) return callback(new Error('project not found'))
-    callback(null, project.imageName)
+async function getImageNameForProject(projectId) {
+  const project = await ProjectGetter.promises.getProject(projectId, {
+    imageName: 1,
   })
+  if (!project) {
+    throw new Error('project not found')
+  }
+  return project.imageName
 }
 
 async function getPdfCachingMinChunkSize(req, res) {
@@ -53,11 +54,13 @@ async function getPdfCachingMinChunkSize(req, res) {
     res,
     'pdf-caching-min-chunk-size'
   )
-  if (variant === 'default') return 1_000_000
+  if (variant === 'default') {
+    return 1_000_000
+  }
   return parseInt(variant, 10)
 }
 
-const getSplitTestOptions = callbackify(async function (req, res) {
+async function _getSplitTestOptions(req, res) {
   // Use the query flags from the editor request for overriding the split test.
   let query = {}
   try {
@@ -66,11 +69,25 @@ const getSplitTestOptions = callbackify(async function (req, res) {
   } catch (e) {}
   const editorReq = { ...req, query }
 
+  // Lookup the clsi-cache flag in the backend.
+  // We may need to turn off the feature on a short notice, without requiring
+  //  all users to reload their editor page to disable the feature.
+  const { variant: populateClsiCacheVariant } =
+    await SplitTestHandler.promises.getAssignment(
+      editorReq,
+      res,
+      'populate-clsi-cache'
+    )
+  const populateClsiCache = populateClsiCacheVariant === 'enabled'
+  const compileFromClsiCache = populateClsiCache // use same split-test
+
   const pdfDownloadDomain = Settings.pdfDownloadDomain
 
   if (!req.query.enable_pdf_caching) {
     // The frontend does not want to do pdf caching.
     return {
+      compileFromClsiCache,
+      populateClsiCache,
       pdfDownloadDomain,
       enablePdfCaching: false,
     }
@@ -88,20 +105,24 @@ const getSplitTestOptions = callbackify(async function (req, res) {
   if (!enablePdfCaching) {
     // Skip the lookup of the chunk size when caching is not enabled.
     return {
+      compileFromClsiCache,
+      populateClsiCache,
       pdfDownloadDomain,
       enablePdfCaching: false,
     }
   }
   const pdfCachingMinChunkSize = await getPdfCachingMinChunkSize(editorReq, res)
   return {
+    compileFromClsiCache,
+    populateClsiCache,
     pdfDownloadDomain,
     enablePdfCaching,
     pdfCachingMinChunkSize,
   }
-})
+}
 
-module.exports = CompileController = {
-  compile(req, res, next) {
+const _CompileController = {
+  async compile(req, res) {
     res.setTimeout(COMPILE_TIMEOUT_MS)
     const projectId = req.params.Project_id
     const isAutoCompile = !!req.query.auto_compile
@@ -112,6 +133,7 @@ module.exports = CompileController = {
       isAutoCompile,
       fileLineErrors,
       stopOnFirstError,
+      editorId: req.body.editorId,
     }
 
     if (req.body.rootDoc_id) {
@@ -136,103 +158,101 @@ module.exports = CompileController = {
       options.incrementalCompilesEnabled = true
     }
 
-    getSplitTestOptions(req, res, (err, splitTestOptions) => {
-      if (err) return next(err)
-      let { enablePdfCaching, pdfCachingMinChunkSize, pdfDownloadDomain } =
-        splitTestOptions
-      options.enablePdfCaching = enablePdfCaching
-      if (enablePdfCaching) {
-        options.pdfCachingMinChunkSize = pdfCachingMinChunkSize
-      }
+    let {
+      compileFromClsiCache,
+      populateClsiCache,
+      enablePdfCaching,
+      pdfCachingMinChunkSize,
+      pdfDownloadDomain,
+    } = await _getSplitTestOptions(req, res)
+    options.compileFromClsiCache = compileFromClsiCache
+    options.populateClsiCache = populateClsiCache
+    options.enablePdfCaching = enablePdfCaching
+    if (enablePdfCaching) {
+      options.pdfCachingMinChunkSize = pdfCachingMinChunkSize
+    }
 
-      CompileManager.compile(
-        projectId,
-        userId,
-        options,
-        (
-          error,
+    const {
+      status,
+      outputFiles,
+      clsiServerId,
+      limits,
+      validationProblems,
+      stats,
+      timings,
+      outputUrlPrefix,
+      buildId,
+      clsiCacheShard,
+    } = await CompileManager.promises
+      .compile(projectId, userId, options)
+      .catch(error => {
+        Metrics.inc('compile-error')
+        throw error
+      })
+
+    Metrics.inc('compile-status', 1, { status })
+    if (pdfDownloadDomain && outputUrlPrefix) {
+      pdfDownloadDomain += outputUrlPrefix
+    }
+
+    if (limits) {
+      // For a compile request to be sent to clsi we need limits.
+      // If we get here without having the limits object populated, it is
+      //  a reasonable assumption to make that nothing was compiled.
+      // We need to know the limits in order to make use of the events.
+      AnalyticsManager.recordEventForSession(
+        req.session,
+        'compile-result-backend',
+        {
+          projectId,
+          ownerAnalyticsId: limits.ownerAnalyticsId,
           status,
-          outputFiles,
+          compileTime: timings?.compileE2E,
+          timeout: limits.timeout,
+          server:
+            clsiServerId?.includes('-c2d-') ||
+            clsiServerId?.includes('-c3d-') ||
+            clsiServerId?.includes('-c4d-')
+              ? 'faster'
+              : 'normal',
           clsiServerId,
-          limits,
-          validationProblems,
-          stats,
-          timings,
-          outputUrlPrefix,
-          buildId
-        ) => {
-          if (error) {
-            Metrics.inc('compile-error')
-            return next(error)
-          }
-          Metrics.inc('compile-status', 1, { status })
-          if (pdfDownloadDomain && outputUrlPrefix) {
-            pdfDownloadDomain += outputUrlPrefix
-          }
-
-          if (
-            limits &&
-            SplitTestHandler.getPercentile(
-              AnalyticsManager.getIdsFromSession(req.session).analyticsId,
-              'compile-result-backend',
-              'release'
-            ) === 1
-          ) {
-            // For a compile request to be sent to clsi we need limits.
-            // If we get here without having the limits object populated, it is
-            //  a reasonable assumption to make that nothing was compiled.
-            // We need to know the limits in order to make use of the events.
-            AnalyticsManager.recordEventForSession(
-              req.session,
-              'compile-result-backend',
-              {
-                projectId,
-                ownerAnalyticsId: limits.ownerAnalyticsId,
-                status,
-                compileTime: timings?.compileE2E,
-                timeout: limits.timeout === 60 ? 'short' : 'long',
-                server: clsiServerId?.includes('-c2d-') ? 'faster' : 'normal',
-                isAutoCompile,
-                stopOnFirstError,
-              }
-            )
-          }
-
-          const outputFilesArchive = buildId
-            ? getOutputFilesArchiveSpecification(projectId, userId, buildId)
-            : null
-
-          res.json({
-            status,
-            outputFiles,
-            outputFilesArchive,
-            compileGroup: limits?.compileGroup,
-            clsiServerId,
-            validationProblems,
-            stats,
-            timings,
-            outputUrlPrefix,
-            pdfDownloadDomain,
-            pdfCachingMinChunkSize,
-          })
+          isAutoCompile,
+          isInitialCompile: stats?.isInitialCompile === 1,
+          restoredClsiCache: stats?.restoredClsiCache === 1,
+          stopOnFirstError,
         }
       )
+    }
+
+    const outputFilesArchive = buildId
+      ? getOutputFilesArchiveSpecification(projectId, userId, buildId)
+      : null
+
+    res.json({
+      status,
+      outputFiles,
+      outputFilesArchive,
+      compileGroup: limits?.compileGroup,
+      clsiServerId,
+      clsiCacheShard,
+      validationProblems,
+      stats,
+      timings,
+      outputUrlPrefix,
+      pdfDownloadDomain,
+      pdfCachingMinChunkSize,
     })
   },
 
-  stopCompile(req, res, next) {
+  async stopCompile(req, res) {
     const projectId = req.params.Project_id
     const userId = SessionManager.getLoggedInUserId(req.session)
-    CompileManager.stopCompile(projectId, userId, function (error) {
-      if (error) {
-        return next(error)
-      }
-      res.sendStatus(200)
-    })
+    await CompileManager.promises.stopCompile(projectId, userId)
+    res.sendStatus(200)
   },
 
   // Used for submissions through the public API
-  compileSubmission(req, res, next) {
+  async compileSubmission(req, res) {
     res.setTimeout(COMPILE_TIMEOUT_MS)
     const submissionId = req.params.submission_id
     const options = {}
@@ -253,192 +273,164 @@ module.exports = CompileController = {
     options.compileBackendClass = Settings.apis.clsi.submissionBackendClass
     options.timeout =
       req.body?.timeout || Settings.defaultFeatures.compileTimeout
-    ClsiManager.sendExternalRequest(
-      submissionId,
-      req.body,
-      options,
-      function (error, status, outputFiles, clsiServerId, validationProblems) {
-        if (error) {
-          return next(error)
-        }
-        res.json({
-          status,
-          outputFiles,
-          clsiServerId,
-          validationProblems,
-        })
-      }
-    )
+    const { status, outputFiles, clsiServerId, validationProblems } =
+      await ClsiManager.promises.sendExternalRequest(
+        submissionId,
+        req.body,
+        options
+      )
+    res.json({
+      status,
+      outputFiles,
+      clsiServerId,
+      validationProblems,
+    })
   },
 
-  _compileAsUser(req, callback) {
-    // callback with userId if per-user, undefined otherwise
+  _getUserIdForCompile(req) {
     if (!Settings.disablePerUserCompiles) {
-      const userId = SessionManager.getLoggedInUserId(req.session)
-      callback(null, userId)
-    } else {
-      callback()
+      return SessionManager.getLoggedInUserId(req.session)
     }
-  }, // do a per-project compile, not per-user
+    return null
+  },
 
-  _downloadAsUser(req, callback) {
-    // callback with userId if per-user, undefined otherwise
-    if (!Settings.disablePerUserCompiles) {
-      const userId = SessionManager.getLoggedInUserId(req.session)
-      callback(null, userId)
-    } else {
-      callback()
-    }
-  }, // do a per-project compile, not per-user
-
-  downloadPdf(req, res, next) {
+  async downloadPdf(req, res) {
     Metrics.inc('pdf-downloads')
     const projectId = req.params.Project_id
-    const rateLimit = function (callback) {
+    const rateLimit = () =>
       pdfDownloadRateLimiter
         .consume(req.ip, 1, { method: 'ip' })
-        .then(() => {
-          callback(null, true)
-        })
+        .then(() => true)
         .catch(err => {
           if (err instanceof Error) {
-            callback(err)
-          } else {
-            callback(null, false)
+            throw err
           }
+          return false
         })
+
+    const project = await ProjectGetter.promises.getProject(projectId, {
+      name: 1,
+    })
+
+    res.contentType('application/pdf')
+    const filename = `${_CompileController._getSafeProjectName(project)}.pdf`
+
+    if (req.query.popupDownload) {
+      res.setContentDisposition('attachment', { filename })
+    } else {
+      res.setContentDisposition('inline', { filename })
     }
 
-    ProjectGetter.getProject(projectId, { name: 1 }, function (err, project) {
-      if (err) {
-        return next(err)
-      }
-      res.contentType('application/pdf')
-      const filename = `${CompileController._getSafeProjectName(project)}.pdf`
+    let canContinue
+    try {
+      canContinue = await rateLimit()
+    } catch (err) {
+      logger.err({ err }, 'error checking rate limit for pdf download')
+      res.sendStatus(500)
+      return
+    }
 
-      if (req.query.popupDownload) {
-        res.setContentDisposition('attachment', { filename })
-      } else {
-        res.setContentDisposition('inline', { filename })
-      }
+    if (!canContinue) {
+      logger.debug({ projectId, ip: req.ip }, 'rate limit hit downloading pdf')
+      res.sendStatus(500) // should it be 429?
+    } else {
+      const userId = CompileController._getUserIdForCompile(req)
 
-      rateLimit(function (err, canContinue) {
-        if (err) {
-          logger.err({ err }, 'error checking rate limit for pdf download')
-          res.sendStatus(500)
-        } else if (!canContinue) {
-          logger.debug(
-            { projectId, ip: req.ip },
-            'rate limit hit downloading pdf'
-          )
-          res.sendStatus(500)
-        } else {
-          CompileController._downloadAsUser(req, function (error, userId) {
-            if (error) {
-              return next(error)
-            }
-            const url = CompileController._getFileUrl(
-              projectId,
-              userId,
-              req.params.build_id,
-              'output.pdf'
-            )
-            CompileController.proxyToClsi(
-              projectId,
-              'output-file',
-              url,
-              {},
-              req,
-              res,
-              next
-            )
-          })
-        }
-      })
-    })
-  },
-
-  _getSafeProjectName(project) {
-    return project.name.replace(/[^\p{L}\p{Nd}]/gu, '_')
-  },
-
-  deleteAuxFiles(req, res, next) {
-    const projectId = req.params.Project_id
-    const { clsiserverid } = req.query
-    CompileController._compileAsUser(req, function (error, userId) {
-      if (error) {
-        return next(error)
-      }
-      CompileManager.deleteAuxFiles(
+      const url = _CompileController._getFileUrl(
         projectId,
         userId,
-        clsiserverid,
-        function (error) {
-          if (error) {
-            return next(error)
-          }
-          res.sendStatus(200)
-        }
+        req.params.build_id,
+        'output.pdf'
       )
-    })
-  },
-
-  // this is only used by templates, so is not called with a userId
-  compileAndDownloadPdf(req, res, next) {
-    const projectId = req.params.project_id
-    // pass userId as null, since templates are an "anonymous" compile
-    CompileManager.compile(projectId, null, {}, function (err) {
-      if (err) {
-        logger.err(
-          { err, projectId },
-          'something went wrong compile and downloading pdf'
-        )
-        res.sendStatus(500)
-        return
-      }
-      const url = `/project/${projectId}/output/output.pdf`
-      CompileController.proxyToClsi(
+      await CompileController._proxyToClsi(
         projectId,
         'output-file',
         url,
         {},
         req,
-        res,
-        next
+        res
       )
-    })
+    }
   },
 
-  getFileFromClsi(req, res, next) {
+  // Keep in sync with the logic for zip files in ProjectDownloadsController
+  _getSafeProjectName(project) {
+    return project.name.replace(/[^\p{L}\p{Nd}]/gu, '_')
+  },
+
+  async deleteAuxFiles(req, res) {
     const projectId = req.params.Project_id
-    CompileController._downloadAsUser(req, function (error, userId) {
-      if (error) {
-        return next(error)
-      }
-
-      const qs = {}
-
-      const url = CompileController._getFileUrl(
-        projectId,
-        userId,
-        req.params.build_id,
-        req.params.file
-      )
-      CompileController.proxyToClsi(
-        projectId,
-        'output-file',
-        url,
-        qs,
-        req,
-        res,
-        next
-      )
-    })
+    const { clsiserverid } = req.query
+    const userId = await CompileController._getUserIdForCompile(req)
+    await CompileManager.promises.deleteAuxFiles(
+      projectId,
+      userId,
+      clsiserverid
+    )
+    res.sendStatus(200)
   },
 
-  getFileFromClsiWithoutUser(req, res, next) {
+  // this is only used by templates, so is not called with a userId
+  async compileAndDownloadPdf(req, res) {
+    const projectId = req.params.project_id
+
+    let outputFiles
+    try {
+      ;({ outputFiles } = await CompileManager.promises
+        // pass userId as null, since templates are an "anonymous" compile
+        .compile(projectId, null, {}))
+    } catch (err) {
+      logger.err(
+        { err, projectId },
+        'something went wrong compile and downloading pdf'
+      )
+      res.sendStatus(500)
+      return
+    }
+    const pdf = outputFiles.find(f => f.path === 'output.pdf')
+    if (!pdf) {
+      logger.warn(
+        { projectId },
+        'something went wrong compile and downloading pdf: no pdf'
+      )
+      res.sendStatus(500)
+      return
+    }
+    await CompileController._proxyToClsi(
+      projectId,
+      'output-file',
+      pdf.url,
+      {},
+      req,
+      res
+    )
+  },
+
+  async getFileFromClsi(req, res) {
+    const projectId = req.params.Project_id
+    const userId = CompileController._getUserIdForCompile(req)
+
+    const qs = {}
+
+    const url = _CompileController._getFileUrl(
+      projectId,
+      userId,
+      req.params.build_id,
+      req.params.file
+    )
+    await CompileController._proxyToClsi(
+      projectId,
+      'output-file',
+      url,
+      qs,
+      req,
+      res
+    )
+  },
+
+  async getFileFromClsiWithoutUser(req, res) {
     const submissionId = req.params.submission_id
-    const url = CompileController._getFileUrl(
+    const url = _CompileController._getFileUrl(
       submissionId,
       null,
       req.params.build_id,
@@ -451,15 +443,14 @@ module.exports = CompileController = {
         Settings.defaultFeatures.compileGroup,
       compileBackendClass: Settings.apis.clsi.submissionBackendClass,
     }
-    CompileController.proxyToClsiWithLimits(
+    await CompileController._proxyToClsiWithLimits(
       submissionId,
       'output-file',
       url,
       {},
       limits,
       req,
-      res,
-      next
+      res
     )
   },
 
@@ -487,45 +478,42 @@ module.exports = CompileController = {
     return `${path}/${action}`
   },
 
-  proxySyncPdf(req, res, next) {
+  async proxySyncPdf(req, res) {
     const projectId = req.params.Project_id
-    const { page, h, v } = req.query
+    const { page, h, v, editorId, buildId } = req.query
     if (!page?.match(/^\d+$/)) {
-      return next(new Error('invalid page parameter'))
+      throw new Error('invalid page parameter')
     }
     if (!h?.match(/^-?\d+\.\d+$/)) {
-      return next(new Error('invalid h parameter'))
+      throw new Error('invalid h parameter')
     }
     if (!v?.match(/^-?\d+\.\d+$/)) {
-      return next(new Error('invalid v parameter'))
+      throw new Error('invalid v parameter')
     }
     // whether this request is going to a per-user container
-    CompileController._compileAsUser(req, function (error, userId) {
-      if (error) {
-        return next(error)
-      }
-      getImageNameForProject(projectId, (error, imageName) => {
-        if (error) return next(error)
+    const userId = CompileController._getUserIdForCompile(req)
 
-        const url = CompileController._getUrl(projectId, userId, 'sync/pdf')
-        CompileController.proxyToClsi(
-          projectId,
-          'sync-to-pdf',
-          url,
-          { page, h, v, imageName },
-          req,
-          res,
-          next
-        )
-      })
-    })
+    const imageName = await getImageNameForProject(projectId)
+
+    const { compileFromClsiCache } = await _getSplitTestOptions(req, res)
+
+    const url = _CompileController._getUrl(projectId, userId, 'sync/pdf')
+
+    await CompileController._proxyToClsi(
+      projectId,
+      'sync-to-pdf',
+      url,
+      { page, h, v, imageName, editorId, buildId, compileFromClsiCache },
+      req,
+      res
+    )
   },
 
-  proxySyncCode(req, res, next) {
+  async proxySyncCode(req, res) {
     const projectId = req.params.Project_id
-    const { file, line, column } = req.query
+    const { file, line, column, editorId, buildId } = req.query
     if (file == null) {
-      return next(new Error('missing file parameter'))
+      throw new Error('missing file parameter')
     }
     // Check that we are dealing with a simple file path (this is not
     // strictly needed because synctex uses this parameter as a label
@@ -534,212 +522,234 @@ module.exports = CompileController = {
     // allow those by replacing /./ with /
     const testPath = file.replace('/./', '/')
     if (Path.resolve('/', testPath) !== `/${testPath}`) {
-      return next(new Error('invalid file parameter'))
+      throw new Error('invalid file parameter')
     }
     if (!line?.match(/^\d+$/)) {
-      return next(new Error('invalid line parameter'))
+      throw new Error('invalid line parameter')
     }
     if (!column?.match(/^\d+$/)) {
-      return next(new Error('invalid column parameter'))
+      throw new Error('invalid column parameter')
     }
-    CompileController._compileAsUser(req, function (error, userId) {
-      if (error) {
-        return next(error)
-      }
-      getImageNameForProject(projectId, (error, imageName) => {
-        if (error) return next(error)
+    const userId = CompileController._getUserIdForCompile(req)
 
-        const url = CompileController._getUrl(projectId, userId, 'sync/code')
-        CompileController.proxyToClsi(
-          projectId,
-          'sync-to-code',
-          url,
-          { file, line, column, imageName },
-          req,
-          res,
-          next
-        )
-      })
-    })
-  },
+    const imageName = await getImageNameForProject(projectId)
 
-  proxyToClsi(projectId, action, url, qs, req, res, next) {
-    CompileManager.getProjectCompileLimits(projectId, function (error, limits) {
-      if (error) {
-        return next(error)
-      }
-      CompileController.proxyToClsiWithLimits(
-        projectId,
-        action,
-        url,
-        qs,
-        limits,
-        req,
-        res,
-        next
-      )
-    })
-  },
+    const { compileFromClsiCache } = await _getSplitTestOptions(req, res)
 
-  proxyToClsiWithLimits(projectId, action, url, qs, limits, req, res, next) {
-    _getPersistenceOptions(
-      req,
+    const url = _CompileController._getUrl(projectId, userId, 'sync/code')
+    await CompileController._proxyToClsi(
       projectId,
-      limits.compileGroup,
-      limits.compileBackendClass,
-      (err, persistenceOptions) => {
-        if (err) {
-          OError.tag(err, 'error getting cookie jar for clsi request')
-          return next(err)
-        }
-        url = new URL(`${Settings.apis.clsi.url}${url}`)
-        url.search = new URLSearchParams({
-          ...persistenceOptions.qs,
-          ...qs,
-        }).toString()
-        const timer = new Metrics.Timer(
-          'proxy_to_clsi',
-          1,
-          { path: action },
-          [0, 100, 1000, 2000, 5000, 10000, 15000, 20000, 30000, 45000, 60000]
-        )
-        Metrics.inc('proxy_to_clsi', 1, { path: action, status: 'start' })
-        fetchStreamWithResponse(url.href, {
-          method: req.method,
-          signal: AbortSignal.timeout(60 * 1000),
-          headers: persistenceOptions.headers,
-        })
-          .then(({ stream, response }) => {
-            if (req.destroyed) {
-              // The client has disconnected already, avoid trying to write into the broken connection.
-              Metrics.inc('proxy_to_clsi', 1, {
-                path: action,
-                status: 'req-aborted',
-              })
-              return
-            }
-            Metrics.inc('proxy_to_clsi', 1, {
-              path: action,
-              status: response.status,
-            })
-
-            for (const key of ['Content-Length', 'Content-Type']) {
-              if (response.headers.has(key)) {
-                res.setHeader(key, response.headers.get(key))
-              }
-            }
-            res.writeHead(response.status)
-            return pipeline(stream, res)
-          })
-          .then(() => {
-            timer.labels.status = 'success'
-            timer.done()
-          })
-          .catch(err => {
-            const reqAborted = Boolean(req.destroyed)
-            const status = reqAborted ? 'req-aborted-late' : 'error'
-            timer.labels.status = status
-            const duration = timer.done()
-            Metrics.inc('proxy_to_clsi', 1, { path: action, status })
-            const streamingStarted = Boolean(res.headersSent)
-            if (!streamingStarted) {
-              if (err instanceof RequestFailedError) {
-                res.sendStatus(err.response.status)
-              } else {
-                res.sendStatus(500)
-              }
-            }
-            if (
-              streamingStarted &&
-              reqAborted &&
-              err.code === 'ERR_STREAM_PREMATURE_CLOSE'
-            ) {
-              // Ignore noisy spurious error
-              return
-            }
-            if (
-              err instanceof RequestFailedError &&
-              ['sync-to-code', 'sync-to-pdf', 'output-file'].includes(action)
-            ) {
-              // Ignore noisy error
-              // https://github.com/overleaf/internal/issues/15201
-              return
-            }
-            logger.warn(
-              {
-                err,
-                projectId,
-                url,
-                action,
-                reqAborted,
-                streamingStarted,
-                duration,
-              },
-              'CLSI proxy error'
-            )
-          })
-      }
+      'sync-to-code',
+      url,
+      {
+        file,
+        line,
+        column,
+        imageName,
+        editorId,
+        buildId,
+        compileFromClsiCache,
+      },
+      req,
+      res
     )
   },
 
-  wordCount(req, res, next) {
+  async _proxyToClsi(projectId, action, url, qs, req, res) {
+    const limits =
+      await CompileManager.promises.getProjectCompileLimits(projectId)
+    if (
+      qs?.compileFromClsiCache &&
+      !['alpha', 'priority'].includes(limits.compileGroup)
+    ) {
+      qs.compileFromClsiCache = false
+    }
+    return CompileController._proxyToClsiWithLimits(
+      projectId,
+      action,
+      url,
+      qs,
+      limits,
+      req,
+      res
+    )
+  },
+
+  async _proxyToClsiWithLimits(projectId, action, url, qs, limits, req, res) {
+    const persistenceOptions = await _getPersistenceOptions(
+      req,
+      projectId,
+      limits.compileGroup,
+      limits.compileBackendClass
+    ).catch(err => {
+      OError.tag(err, 'error getting cookie jar for clsi request')
+      throw err
+    })
+
+    url = new URL(`${Settings.apis.clsi.url}${url}`)
+
+    const searchParams = {
+      ...persistenceOptions.qs,
+      ...qs,
+    }
+    for (const [key, value] of Object.entries(searchParams)) {
+      if (value !== undefined) {
+        // avoid sending "undefined" as a string value
+        url.searchParams.set(key, value)
+      }
+    }
+
+    const timer = new Metrics.Timer(
+      'proxy_to_clsi',
+      1,
+      { path: action },
+      [0, 100, 1000, 2000, 5000, 10000, 15000, 20000, 30000, 45000, 60000]
+    )
+    Metrics.inc('proxy_to_clsi', 1, { path: action, status: 'start' })
+    try {
+      const { stream, response } = await fetchStreamWithResponse(url.href, {
+        method: req.method,
+        signal: AbortSignal.timeout(60 * 1000),
+        headers: persistenceOptions.headers,
+      })
+      if (req.destroyed) {
+        // The client has disconnected already, avoid trying to write into the broken connection.
+        Metrics.inc('proxy_to_clsi', 1, {
+          path: action,
+          status: 'req-aborted',
+        })
+        return
+      }
+      Metrics.inc('proxy_to_clsi', 1, {
+        path: action,
+        status: response.status,
+      })
+
+      for (const key of ['Content-Length', 'Content-Type']) {
+        if (response.headers.has(key)) {
+          res.setHeader(key, response.headers.get(key))
+        }
+      }
+      res.writeHead(response.status)
+      await pipeline(stream, res)
+      timer.labels.status = 'success'
+      timer.done()
+    } catch (err) {
+      const reqAborted = Boolean(req.destroyed)
+      const status = reqAborted ? 'req-aborted-late' : 'error'
+      timer.labels.status = status
+      const duration = timer.done()
+      Metrics.inc('proxy_to_clsi', 1, { path: action, status })
+      const streamingStarted = Boolean(res.headersSent)
+      if (!streamingStarted) {
+        if (err instanceof RequestFailedError) {
+          res.sendStatus(err.response.status)
+        } else {
+          res.sendStatus(500)
+        }
+      }
+      if (
+        streamingStarted &&
+        reqAborted &&
+        err.code === 'ERR_STREAM_PREMATURE_CLOSE'
+      ) {
+        // Ignore noisy spurious error
+        return
+      }
+      if (
+        err instanceof RequestFailedError &&
+        ['sync-to-code', 'sync-to-pdf', 'output-file'].includes(action)
+      ) {
+        // Ignore noisy error
+        // https://github.com/overleaf/internal/issues/15201
+        return
+      }
+      logger.warn(
+        {
+          err,
+          projectId,
+          url,
+          action,
+          reqAborted,
+          streamingStarted,
+          duration,
+        },
+        'CLSI proxy error'
+      )
+    }
+  },
+
+  async wordCount(req, res) {
     const projectId = req.params.Project_id
     const file = req.query.file || false
     const { clsiserverid } = req.query
-    CompileController._compileAsUser(req, function (error, userId) {
-      if (error) {
-        return next(error)
-      }
-      CompileManager.wordCount(
-        projectId,
-        userId,
-        file,
-        clsiserverid,
-        function (error, body) {
-          if (error) {
-            return next(error)
-          }
-          res.json(body)
-        }
-      )
-    })
+    const userId = CompileController._getUserIdForCompile(req)
+
+    const body = await CompileManager.promises.wordCount(
+      projectId,
+      userId,
+      file,
+      clsiserverid
+    )
+    res.json(body)
   },
 }
 
-function _getPersistenceOptions(
+async function _getPersistenceOptions(
   req,
   projectId,
   compileGroup,
-  compileBackendClass,
-  callback
+  compileBackendClass
 ) {
   const { clsiserverid } = req.query
   const userId = SessionManager.getLoggedInUserId(req)
   if (clsiserverid && typeof clsiserverid === 'string') {
-    callback(null, {
+    return {
       qs: { clsiserverid, compileGroup, compileBackendClass },
       headers: {},
-    })
+    }
   } else {
-    ClsiCookieManager.getServerId(
+    const clsiServerId = await ClsiCookieManager.promises.getServerId(
       projectId,
       userId,
       compileGroup,
-      compileBackendClass,
-      (err, clsiServerId) => {
-        if (err) return callback(err)
-        callback(null, {
-          qs: { compileGroup, compileBackendClass },
-          headers: clsiServerId
-            ? {
-                Cookie: new Cookie({
-                  key: Settings.clsiCookie.key,
-                  value: clsiServerId,
-                }).cookieString(),
-              }
-            : {},
-        })
-      }
+      compileBackendClass
     )
+    return {
+      qs: { compileGroup, compileBackendClass },
+      headers: clsiServerId
+        ? {
+            Cookie: new Cookie({
+              key: Settings.clsiCookie.key,
+              value: clsiServerId,
+            }).cookieString(),
+          }
+        : {},
+    }
   }
 }
+
+const CompileController = {
+  COMPILE_TIMEOUT_MS,
+  compile: expressify(_CompileController.compile),
+  stopCompile: expressify(_CompileController.stopCompile),
+  compileSubmission: expressify(_CompileController.compileSubmission),
+  downloadPdf: expressify(_CompileController.downloadPdf), //
+  compileAndDownloadPdf: expressify(_CompileController.compileAndDownloadPdf),
+  deleteAuxFiles: expressify(_CompileController.deleteAuxFiles),
+  getFileFromClsi: expressify(_CompileController.getFileFromClsi),
+  getFileFromClsiWithoutUser: expressify(
+    _CompileController.getFileFromClsiWithoutUser
+  ),
+  proxySyncPdf: expressify(_CompileController.proxySyncPdf),
+  proxySyncCode: expressify(_CompileController.proxySyncCode),
+  wordCount: expressify(_CompileController.wordCount),
+
+  _getSafeProjectName: _CompileController._getSafeProjectName,
+  _getSplitTestOptions,
+  _getUserIdForCompile: _CompileController._getUserIdForCompile,
+  _proxyToClsi: _CompileController._proxyToClsi,
+  _proxyToClsiWithLimits: _CompileController._proxyToClsiWithLimits,
+}
+
+module.exports = CompileController

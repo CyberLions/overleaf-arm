@@ -1,12 +1,13 @@
 import { Trans, useTranslation } from 'react-i18next'
-import { Card, ListGroup } from 'react-bootstrap-5'
-import { formatCurrencyLocalized } from '@/shared/utils/currency'
+import { Card, ListGroup } from 'react-bootstrap'
+import { formatCurrency } from '@/shared/utils/currency'
 import { formatTime } from '@/features/utils/format-date'
 import {
   AddOnUpdate,
   SubscriptionChangePreview,
 } from '../../../../../../types/subscription/subscription-change-preview'
 import { MergeAndOverride } from '../../../../../../types/utils'
+import getMeta from '@/utils/meta'
 
 type CostSummaryProps = {
   subscriptionChange: MergeAndOverride<
@@ -18,6 +19,8 @@ type CostSummaryProps = {
 
 function CostSummary({ subscriptionChange, totalLicenses }: CostSummaryProps) {
   const { t } = useTranslation()
+  const isCollectionMethodManual = getMeta('ol-isCollectionMethodManual')
+  const factor = 100
 
   return (
     <Card
@@ -29,7 +32,7 @@ function CostSummary({ subscriptionChange, totalLicenses }: CostSummaryProps) {
           <div className="fw-bold">{t('cost_summary')}</div>
           {subscriptionChange ? (
             <Trans
-              i18nKey="youre_adding_x_users_to_your_plan_giving_you_a_total_of_y_users"
+              i18nKey="youre_adding_x_licenses_to_your_plan_giving_you_a_total_of_y_licenses"
               components={[
                 <b />, // eslint-disable-line react/jsx-key
                 <b />, // eslint-disable-line react/jsx-key
@@ -48,7 +51,7 @@ function CostSummary({ subscriptionChange, totalLicenses }: CostSummaryProps) {
             />
           ) : (
             t(
-              'enter_the_number_of_users_youd_like_to_add_to_see_the_cost_breakdown'
+              'enter_the_number_of_licenses_youd_like_to_add_to_see_the_cost_breakdown'
             )
           )}
         </div>
@@ -64,25 +67,41 @@ function CostSummary({ subscriptionChange, totalLicenses }: CostSummaryProps) {
                     {subscriptionChange.nextInvoice.plan.name} x{' '}
                     {subscriptionChange.change.addOn.quantity -
                       subscriptionChange.change.addOn.prevQuantity}{' '}
-                    {t('seats')}
+                    {t('licenses')}
                   </span>
                   <span data-testid="price">
-                    {formatCurrencyLocalized(
+                    {formatCurrency(
                       subscriptionChange.immediateCharge.subtotal,
                       subscriptionChange.currency
                     )}
                   </span>
                 </ListGroup.Item>
+                {subscriptionChange.immediateCharge.discount !== 0 && (
+                  <ListGroup.Item className="bg-transparent border-0 px-0 gap-3 card-description-secondary">
+                    <span className="me-auto">{t('discount')}</span>
+                    <span data-testid="discount">
+                      (
+                      {formatCurrency(
+                        subscriptionChange.immediateCharge.discount,
+                        subscriptionChange.currency
+                      )}
+                      )
+                    </span>
+                  </ListGroup.Item>
+                )}
                 <ListGroup.Item
                   className="bg-transparent border-0 px-0 gap-3 card-description-secondary"
                   data-testid="tax"
                 >
                   <span className="me-auto">
-                    {t('sales_tax')} &middot;{' '}
-                    {subscriptionChange.nextInvoice.tax.rate * 100}%
+                    {t('vat')} &middot;{' '}
+                    {Math.round(
+                      subscriptionChange.nextInvoice.tax.rate * 100 * factor
+                    ) / factor}
+                    %
                   </span>
                   <span data-testid="price">
-                    {formatCurrencyLocalized(
+                    {formatCurrency(
                       subscriptionChange.immediateCharge.tax,
                       subscriptionChange.currency
                     )}
@@ -92,9 +111,15 @@ function CostSummary({ subscriptionChange, totalLicenses }: CostSummaryProps) {
                   className="bg-transparent border-0 px-0 gap-3 card-description-secondary"
                   data-testid="total"
                 >
-                  <strong className="me-auto">{t('total_due_today')}</strong>
+                  <strong className="me-auto">
+                    {isCollectionMethodManual
+                      ? t('total_due_in_x_days', {
+                          days: subscriptionChange.netTerms,
+                        })
+                      : t('total_due_today')}
+                  </strong>
                   <strong data-testid="price">
-                    {formatCurrencyLocalized(
+                    {formatCurrency(
                       subscriptionChange.immediateCharge.total,
                       subscriptionChange.currency
                     )}
@@ -104,24 +129,40 @@ function CostSummary({ subscriptionChange, totalLicenses }: CostSummaryProps) {
               <hr className="m-0" />
             </div>
             <div>
-              {t(
-                'we_will_charge_you_now_for_the_cost_of_your_additional_users_based_on_remaining_months'
-              )}
+              {isCollectionMethodManual
+                ? t(
+                    'we_will_invoice_you_now_for_the_additional_licenses_based_on_remaining_months',
+                    { days: subscriptionChange.netTerms }
+                  )
+                : t(
+                    'we_will_charge_you_now_for_the_cost_of_your_additional_licenses_based_on_remaining_months'
+                  )}
             </div>
             <div>
               {t(
-                'after_that_well_bill_you_x_annually_on_date_unless_you_cancel',
+                'after_that_well_bill_you_x_total_y_subtotal_z_tax_annually_on_date_unless_you_cancel',
                 {
-                  subtotal: formatCurrencyLocalized(
+                  totalAmount: formatCurrency(
                     subscriptionChange.nextInvoice.total,
+                    subscriptionChange.currency
+                  ),
+                  subtotalAmount: formatCurrency(
+                    subscriptionChange.nextInvoice.subtotal,
+                    subscriptionChange.currency
+                  ),
+                  taxAmount: formatCurrency(
+                    subscriptionChange.nextInvoice.tax.amount,
                     subscriptionChange.currency
                   ),
                   date: formatTime(
                     subscriptionChange.nextInvoice.date,
-                    'MMMM D'
+                    'MMMM D',
+                    true
                   ),
                 }
               )}
+              {subscriptionChange.immediateCharge.discount !== 0 &&
+                ` ${t('coupons_not_included')}.`}
             </div>
           </>
         )}

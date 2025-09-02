@@ -1,11 +1,10 @@
 import { ReactNode, useCallback } from 'react'
 import { useTranslation } from 'react-i18next'
-import OLBadge from '@/features/ui/components/ol/ol-badge'
-import OLTooltip from '@/features/ui/components/ol/ol-tooltip'
+import OLBadge from '@/shared/components/ol/ol-badge'
+import OLTooltip from '@/shared/components/ol/ol-tooltip'
 import { postJSON } from '@/infrastructure/fetch-json'
-import OLButton from '@/features/ui/components/ol/ol-button'
+import OLButton from '@/shared/components/ol/ol-button'
 import getMeta from '@/utils/meta'
-import { isBootstrap5 } from '@/features/utils/bootstrap-5'
 
 type IntegrationLinkingWidgetProps = {
   logo: ReactNode
@@ -63,7 +62,7 @@ export function LabsExperimentWidget({
     <div
       className={`labs-experiment-widget-container ${disabled ? 'disabled-experiment' : ''}`}
     >
-      <div className="p-2">{logo}</div>
+      <div className="experiment-logo-container">{logo}</div>
       <div className="description-container">
         <div className="title-row">
           <h3 className="h4">{title}</h3>
@@ -117,17 +116,14 @@ function ActionButton({
       </OLButton>
     )
   } else if (disabled) {
-    const tooltipableButton = isBootstrap5() ? (
+    const tooltipableButton = (
       <div className="d-inline-block">
         <OLButton variant="primary" disabled>
           {t('turn_on')}
         </OLButton>
       </div>
-    ) : (
-      <OLButton variant="primary" disabled>
-        {t('turn_on')}
-      </OLButton>
     )
+
     return (
       <OLTooltip
         id="experiment-disabled"

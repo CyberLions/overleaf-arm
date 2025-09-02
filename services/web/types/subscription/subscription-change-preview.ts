@@ -1,7 +1,8 @@
 export type SubscriptionChangePreview = {
   change: SubscriptionChangeDescription
   currency: string
-  paymentMethod: string
+  paymentMethod: string | undefined
+  netTerms: number
   nextPlan: {
     annual: boolean
   }
@@ -9,6 +10,15 @@ export type SubscriptionChangePreview = {
     subtotal: number
     tax: number
     total: number
+    discount: number
+    lineItems: {
+      planCode: string | null | undefined
+      description: string
+      subtotal: number
+      discount: number
+      tax: number
+      isAiAssist: boolean
+    }[]
   }
   nextInvoice: {
     date: string

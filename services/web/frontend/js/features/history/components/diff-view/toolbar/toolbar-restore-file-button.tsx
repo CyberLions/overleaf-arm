@@ -1,4 +1,4 @@
-import OLButton from '@/features/ui/components/ol/ol-button'
+import OLButton from '@/shared/components/ol/ol-button'
 import { useTranslation } from 'react-i18next'
 import { useRestoreDeletedFile } from '../../../context/hooks/use-restore-deleted-file'
 import type { HistoryContextValue } from '../../../context/types/history-context-value'
@@ -21,10 +21,6 @@ export default function ToolbarRestoreFileButton({
       className="history-react-toolbar-restore-file-button"
       isLoading={isLoading}
       onClick={() => restoreDeletedFile(selection)}
-      bs3Props={{
-        bsSize: 'xsmall',
-        loading: isLoading ? `${t('restoring')}…` : t('restore_file'),
-      }}
     >
       {t('restore_file')}
     </OLButton>

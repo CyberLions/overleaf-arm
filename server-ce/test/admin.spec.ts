@@ -37,7 +37,7 @@ describe('admin panel', function () {
 
       cy.then(() => {
         openEmail(
-          'Activate your Overleaf Community Edition Account',
+          'Activate your E2E test Account',
           (frame, { url }) => {
             frame.contains('Set password').then(el => {
               expect(el.attr('href')!).to.equal(url)
@@ -67,7 +67,7 @@ describe('admin panel', function () {
       })
       cy.then(() => {
         openEmail(
-          'Activate your Overleaf Community Edition Account',
+          'Activate your E2E test Account',
           (frame, { url }) => {
             frame.contains('Set password').then(el => {
               expect(el.attr('href')!).to.equal(url)
@@ -127,10 +127,12 @@ describe('admin panel', function () {
       testProjectName = `project-${uuid()}`
       deletedProjectName = `deleted-project-${uuid()}`
       login(user1)
-      cy.visit('/project')
-      createProject(testProjectName).then(id => (testProjectId = id))
-      cy.visit('/project')
-      createProject(deletedProjectName).then(id => (projectToDeleteId = id))
+      createProject(testProjectName, { open: false }).then(
+        id => (testProjectId = id)
+      )
+      createProject(deletedProjectName, { open: false }).then(
+        id => (projectToDeleteId = id)
+      )
     })
 
     describe('manage site', () => {
@@ -175,6 +177,21 @@ describe('admin panel', function () {
         cy.visit('/project')
         cy.get('nav').findByText('Admin').click()
         cy.get('nav').findByText('Manage Users').click()
+      })
+
+      it('displays expected tabs', () => {
+        const tabs = ['Users', 'License Usage']
+        cy.get('[role="tab"]').each((el, index) => {
+          cy.wrap(el).findByText(tabs[index]).click()
+        })
+        cy.get('[role="tab"]').should('have.length', tabs.length)
+      })
+
+      it('license usage tab', () => {
+        cy.get('a').contains('License Usage').click()
+        cy.findByText(
+          'An active user is one who has opened a project in this Server Pro instance in the last 12 months.'
+        )
       })
 
       describe('create users', () => {
@@ -291,8 +308,8 @@ describe('admin panel', function () {
       cy.findByText(deletedProjectName).should('not.exist')
 
       cy.log('navigate to thrashed projects and delete the project')
-      cy.get('.project-list-sidebar-react').within(() => {
-        cy.findByText('Trashed Projects').click()
+      cy.get('.project-list-sidebar-scroll').within(() => {
+        cy.findByText('Trashed projects').click()
       })
       findProjectRow(deletedProjectName).within(() =>
         cy.findByRole('button', { name: 'Delete' }).click()
@@ -316,8 +333,8 @@ describe('admin panel', function () {
       cy.log('login as the user and verify the project is restored')
       login(user1)
       cy.visit('/project')
-      cy.get('.project-list-sidebar-react').within(() => {
-        cy.findByText('Trashed Projects').click()
+      cy.get('.project-list-sidebar-scroll').within(() => {
+        cy.findByText('Trashed projects').click()
       })
       cy.findByText(`${deletedProjectName} (Restored)`)
     })

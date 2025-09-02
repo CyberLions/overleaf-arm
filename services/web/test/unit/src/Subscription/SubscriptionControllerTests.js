@@ -6,6 +6,10 @@ const MockResponse = require('../helpers/MockResponse')
 const modulePath =
   '../../../../app/src/Features/Subscription/SubscriptionController'
 const SubscriptionErrors = require('../../../../app/src/Features/Subscription/Errors')
+const SubscriptionHelper = require('../../../../app/src/Features/Subscription/SubscriptionHelper')
+const {
+  AI_ADD_ON_CODE,
+} = require('../../../../app/src/Features/Subscription/AiHelper')
 
 const mockSubscriptions = {
   'subscription-123-active': {
@@ -53,9 +57,28 @@ describe('SubscriptionController', function () {
         updateSubscription: sinon.stub().resolves(),
         reactivateSubscription: sinon.stub().resolves(),
         cancelSubscription: sinon.stub().resolves(),
+        pauseSubscription: sinon.stub().resolves(),
+        resumeSubscription: sinon.stub().resolves(),
         syncSubscription: sinon.stub().resolves(),
         attemptPaypalInvoiceCollection: sinon.stub().resolves(),
         startFreeTrial: sinon.stub().resolves(),
+        purchaseAddon: sinon.stub().resolves(),
+        previewAddonPurchase: sinon.stub().resolves({
+          subscription: {
+            currency: 'USD',
+            netTerms: 0,
+            periodEnd: new Date(),
+            taxRate: 0,
+          },
+          immediateCharge: { amount: 0 },
+          nextPlanCode: 'professional',
+          nextPlanName: 'Professional',
+          nextPlanPrice: 2000,
+          nextAddOns: [],
+          subtotal: 2000,
+          tax: 0,
+          total: 2000,
+        }),
       },
     }
 
@@ -75,7 +98,6 @@ describe('SubscriptionController', function () {
       buildPlansList: sinon.stub(),
       promises: {
         buildUsersSubscriptionViewModel: sinon.stub().resolves({}),
-        getBestSubscription: sinon.stub().resolves({}),
       },
       buildPlansListForSubscriptionDash: sinon
         .stub()
@@ -125,15 +147,15 @@ describe('SubscriptionController', function () {
       getUser: sinon.stub().callsArgWith(2, null, this.user),
       promises: {
         getUser: sinon.stub().resolves(this.user),
+        getWritefullData: sinon
+          .stub()
+          .resolves({ isPremium: false, premiumSource: null }),
       },
     }
     this.SplitTestV2Hander = {
       promises: {
         getAssignment: sinon.stub().resolves({ variant: 'default' }),
       },
-    }
-    this.SubscriptionHelper = {
-      generateInitialLocalizedGroupPrice: sinon.stub(),
     }
     this.Features = {
       hasFeature: sinon.stub().returns(false),
@@ -144,19 +166,26 @@ describe('SubscriptionController', function () {
         '../SplitTests/SplitTestHandler': this.SplitTestV2Hander,
         '../Authentication/SessionManager': this.SessionManager,
         './SubscriptionHandler': this.SubscriptionHandler,
-        './SubscriptionHelper': this.SubscriptionHelper,
+        './SubscriptionHelper': SubscriptionHelper,
         './SubscriptionViewModelBuilder': this.SubscriptionViewModelBuilder,
         './LimitationsManager': this.LimitationsManager,
         '../../infrastructure/GeoIpLookup': this.GeoIpLookup,
         '@overleaf/settings': this.settings,
         '../User/UserGetter': this.UserGetter,
         './RecurlyWrapper': (this.RecurlyWrapper = {
-          updateAccountEmailAddress: sinon.stub().yields(),
+          promises: {
+            updateAccountEmailAddress: sinon.stub().resolves(),
+            getSubscription: sinon.stub().resolves({}),
+          },
         }),
         './RecurlyEventHandler': {
           sendRecurlyAnalyticsEvent: sinon.stub().resolves(),
         },
-        './FeaturesUpdater': (this.FeaturesUpdater = {}),
+        './FeaturesUpdater': (this.FeaturesUpdater = {
+          promises: {
+            refreshFeatures: sinon.stub().resolves({ features: {} }),
+          },
+        }),
         './GroupPlansData': (this.GroupPlansData = {}),
         './V1SubscriptionManager': (this.V1SubscriptionManager = {}),
         '../Errors/HttpErrorHandler': (this.HttpErrorHandler = {
@@ -164,19 +193,52 @@ describe('SubscriptionController', function () {
             res.status(422)
             res.json({ message })
           }),
+          badRequest: sinon.stub().callsFake((req, res, message) => {
+            res.status(400)
+            res.json({ message })
+          }),
         }),
         './Errors': SubscriptionErrors,
         '../Analytics/AnalyticsManager': (this.AnalyticsManager = {
           recordEventForUser: sinon.stub(),
+          recordEventForUserInBackground: sinon.stub(),
           recordEventForSession: sinon.stub(),
           setUserPropertyForUser: sinon.stub(),
         }),
-        '../../infrastructure/Modules': {
+        '../../infrastructure/Modules': (this.Modules = {
           promises: { hooks: { fire: sinon.stub().resolves() } },
-        },
+        }),
         '../../infrastructure/Features': this.Features,
         '../../util/currency': (this.currency = {
-          formatCurrencyLocalized: sinon.stub(),
+          formatCurrency: sinon.stub(),
+        }),
+        '../../models/User': {
+          User: {
+            findById: sinon.stub().resolves(this.user),
+          },
+        },
+        './SubscriptionLocator': (this.SubscriptionLocator = {
+          promises: {
+            getUsersSubscription: sinon.stub().resolves(null),
+          },
+        }),
+        '../Authorization/PermissionsManager': (this.PermissionsManager = {
+          promises: {
+            checkUserPermissions: sinon.stub().resolves(true),
+          },
+        }),
+        './RecurlyClient': (this.RecurlyClient = {
+          promises: {
+            getAddOn: sinon.stub().resolves({
+              code: 'ai-assistant',
+              name: 'AI Assistant',
+            }),
+          },
+        }),
+        './PlansLocator': (this.PlansLocator = {
+          findLocalPlanInSettings: sinon.stub().returns({
+            annual: false,
+          }),
         }),
       },
     })
@@ -187,704 +249,6 @@ describe('SubscriptionController', function () {
     this.req.query = { planCode: '123123' }
 
     this.stubbedCurrencyCode = 'GBP'
-  })
-
-  describe('plansPage', function () {
-    beforeEach(function () {
-      this.req.ip = '1234.3123.3131.333 313.133.445.666 653.5345.5345.534'
-      this.GeoIpLookup.promises.getCurrencyCode.resolves({
-        currencyCode: this.stubbedCurrencyCode,
-      })
-    })
-
-    describe('ip override', function () {
-      beforeEach(function () {
-        this.req.ip = '1.2.3.4'
-        this.req.query = { ip: '5.6.7.8' }
-        this.GeoIpLookup.promises.getCurrencyCode.withArgs('1.2.3.4').resolves({
-          currencyCode: 'GBP',
-        })
-        this.GeoIpLookup.promises.getCurrencyCode.withArgs('5.6.7.8').resolves({
-          currencyCode: 'USD',
-        })
-      })
-      it('should ignore override for non admin', function (done) {
-        this.res.render = (page, opts) => {
-          opts.recommendedCurrency.should.equal('GBP')
-          done()
-        }
-        this.AuthorizationManager.promises.isUserSiteAdmin.resolves(false)
-        this.SubscriptionController.plansPage(this.req, this.res)
-      })
-
-      it('should accept override for admin', function (done) {
-        this.res.render = (page, opts) => {
-          opts.recommendedCurrency.should.equal('USD')
-          done()
-        }
-        this.AuthorizationManager.promises.isUserSiteAdmin.resolves(true)
-        this.SubscriptionController.plansPage(this.req, this.res)
-      })
-    })
-
-    describe('groupPlanModal data', function () {
-      it('should pass local currency if valid', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans')
-          opts.groupPlanModalDefaults.currency.should.equal('GBP')
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          currencyCode: 'GBP',
-        })
-        this.SubscriptionController.plansPage(this.req, this.res)
-      })
-
-      it('should fallback to USD when valid', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans')
-          opts.groupPlanModalDefaults.currency.should.equal('USD')
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          currencyCode: 'FOO',
-        })
-        this.SubscriptionController.plansPage(this.req, this.res)
-      })
-
-      it('should pass valid options for group plan modal and discard invalid', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans')
-          opts.groupPlanModalDefaults.size.should.equal('42')
-          opts.groupPlanModalDefaults.plan_code.should.equal('collaborator')
-          opts.groupPlanModalDefaults.currency.should.equal('GBP')
-          opts.groupPlanModalDefaults.usage.should.equal('foo')
-          done()
-        }
-        this.GeoIpLookup.isValidCurrencyParam.returns(false)
-        this.req.query = {
-          number: '42',
-          currency: 'ABC',
-          plan: 'does-not-exist',
-          usage: 'foo',
-        }
-        this.SubscriptionController.plansPage(this.req, this.res)
-      })
-    })
-
-    describe('showInrGeoBanner data', function () {
-      it('should return true for Indian Users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans')
-          opts.showInrGeoBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'IN',
-        })
-        this.SubscriptionController.plansPage(this.req, this.res)
-      })
-      it('should return false for US Users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans')
-          opts.showInrGeoBanner.should.equal(false)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'US',
-        })
-        this.SubscriptionController.plansPage(this.req, this.res)
-      })
-    })
-
-    describe('showBrlGeoBanner data', function () {
-      it('should return true for Brazilian users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans')
-          opts.showBrlGeoBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'BR',
-        })
-        this.SubscriptionController.plansPage(this.req, this.res)
-      })
-      it('should return false for US users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans')
-          opts.showBrlGeoBanner.should.equal(false)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'US',
-        })
-        this.SubscriptionController.plansPage(this.req, this.res)
-      })
-    })
-
-    describe('showLATAMBanner', function () {
-      it('should return true for Mexican users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans')
-          opts.showLATAMBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'MX',
-        })
-        this.SubscriptionController.plansPage(this.req, this.res)
-      })
-      it('should return true for Colombian users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans')
-          opts.showLATAMBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'CO',
-        })
-        this.SubscriptionController.plansPage(this.req, this.res)
-      })
-      it('should return true for Chilean users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans')
-          opts.showLATAMBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'CL',
-        })
-        this.SubscriptionController.plansPage(this.req, this.res)
-      })
-      it('should return true for Peruvian users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans')
-          opts.showLATAMBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'PE',
-        })
-        this.SubscriptionController.plansPage(this.req, this.res)
-      })
-      it('should return true for US users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans')
-          opts.showLATAMBanner.should.equal(false)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'US',
-        })
-        this.SubscriptionController.plansPage(this.req, this.res)
-      })
-    })
-
-    describe('localCcyAssignment', function () {
-      it('uses formatCurrencyLocalized when variant is enabled', function (done) {
-        this.SplitTestV2Hander.promises.getAssignment
-          .withArgs(this.req, this.res, 'local-ccy-format-v2')
-          .resolves({
-            variant: 'enabled',
-          })
-        this.res.render = (page, opts) => {
-          expect(opts.formatCurrency).to.equal(
-            this.currency.formatCurrencyLocalized
-          )
-          done()
-        }
-        this.SubscriptionController.plansPage(this.req, this.res)
-      })
-      it('uses formatCurrencyDefault when variant is default', function (done) {
-        this.res.render = (page, opts) => {
-          expect(opts.formatCurrency).to.equal(
-            this.SubscriptionHelper.formatCurrencyDefault
-          )
-          done()
-        }
-        this.SubscriptionController.plansPage(this.req, this.res)
-      })
-    })
-
-    describe('website-redesign-plans test', function () {
-      beforeEach(function () {
-        this.req.query = {}
-      })
-      describe('"default" variant', function () {
-        // note: if test is not active, default variant is assigned
-        beforeEach(function () {
-          this.SplitTestV2Hander.promises.getAssignment
-            .withArgs(this.req, this.res, 'website-redesign-plans')
-            .resolves({
-              variant: 'default',
-            })
-        })
-
-        it('renders "default" variant', function (done) {
-          this.res.render = page => {
-            page.should.equal('subscriptions/plans')
-            expect(this.res.redirect).to.not.have.been.called
-            done()
-          }
-          this.SubscriptionController.plansPage(this.req, this.res)
-        })
-      })
-
-      describe('"new-design" variant', function () {
-        beforeEach(function () {
-          this.SplitTestV2Hander.promises.getAssignment
-            .withArgs(this.req, this.res, 'website-redesign-plans')
-            .resolves({
-              variant: 'new-design',
-            })
-        })
-
-        it('redirects to "new-design" variant', function (done) {
-          this.res.callback = () => {
-            expect(this.res.redirect).to.have.been.calledWith(
-              302,
-              '/user/subscription/plans-2'
-            )
-            done()
-          }
-          this.SubscriptionController.plansPage(this.req, this.res)
-        })
-
-        it('passes query params when redirecting to new design variant', function (done) {
-          this.req.query = { currency: 'USD' }
-          this.res.callback = () => {
-            expect(this.res.redirect).to.have.been.calledWith(
-              302,
-              '/user/subscription/plans-2?currency=USD'
-            )
-            done()
-          }
-          this.SubscriptionController.plansPage(this.req, this.res)
-        })
-      })
-      describe('"light-design" variant', function () {
-        beforeEach(function () {
-          this.SplitTestV2Hander.promises.getAssignment
-            .withArgs(this.req, this.res, 'website-redesign-plans')
-            .resolves({
-              variant: 'light-design',
-            })
-        })
-
-        it('renders "light-design" variant', function (done) {
-          this.res.callback = () => {
-            expect(this.res.redirect).to.have.been.calledWith(
-              302,
-              '/user/subscription/plans-3'
-            )
-            done()
-          }
-          this.SubscriptionController.plansPage(this.req, this.res)
-        })
-
-        it('passes query params when redirecting to new design variant', function (done) {
-          this.req.query = { currency: 'USD' }
-          this.res.callback = () => {
-            expect(this.res.redirect).to.have.been.calledWith(
-              302,
-              '/user/subscription/plans-3?currency=USD'
-            )
-            done()
-          }
-          this.SubscriptionController.plansPage(this.req, this.res)
-        })
-      })
-    })
-    it('should return correct countryCode', function (done) {
-      this.GeoIpLookup.promises.getCurrencyCode.resolves({
-        countryCode: 'MX',
-      })
-      this.res.render = (page, opts) => {
-        expect(opts.countryCode).to.equal('MX')
-        done()
-      }
-      this.SubscriptionController.plansPage(this.req, this.res)
-    })
-  })
-
-  describe('plansPage light touch redesign', function () {
-    beforeEach(function () {
-      this.req.ip = '1234.3123.3131.333 313.133.445.666 653.5345.5345.534'
-      this.GeoIpLookup.promises.getCurrencyCode.resolves({
-        currencyCode: this.stubbedCurrencyCode,
-      })
-    })
-
-    describe('ip override', function () {
-      beforeEach(function () {
-        this.req.ip = '1.2.3.4'
-        this.req.query = { ip: '5.6.7.8' }
-        this.GeoIpLookup.promises.getCurrencyCode.withArgs('1.2.3.4').resolves({
-          currencyCode: 'GBP',
-        })
-        this.GeoIpLookup.promises.getCurrencyCode.withArgs('5.6.7.8').resolves({
-          currencyCode: 'USD',
-        })
-      })
-      it('should ignore override for non admin', function (done) {
-        this.res.render = (page, opts) => {
-          opts.recommendedCurrency.should.equal('GBP')
-          done()
-        }
-        this.AuthorizationManager.promises.isUserSiteAdmin.resolves(false)
-        this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-      })
-
-      it('should accept override for admin', function (done) {
-        this.res.render = (page, opts) => {
-          opts.recommendedCurrency.should.equal('USD')
-          done()
-        }
-        this.AuthorizationManager.promises.isUserSiteAdmin.resolves(true)
-        this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-      })
-    })
-
-    describe('groupPlanModal data', function () {
-      it('should pass local currency if valid', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans-light-design')
-          opts.groupPlanModalDefaults.currency.should.equal('GBP')
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          currencyCode: 'GBP',
-        })
-        this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-      })
-
-      it('should fallback to USD when valid', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans-light-design')
-          opts.groupPlanModalDefaults.currency.should.equal('USD')
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          currencyCode: 'FOO',
-        })
-        this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-      })
-
-      it('should pass valid options for group plan modal and discard invalid', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans-light-design')
-          opts.groupPlanModalDefaults.size.should.equal('42')
-          opts.groupPlanModalDefaults.plan_code.should.equal('collaborator')
-          opts.groupPlanModalDefaults.currency.should.equal('GBP')
-          opts.groupPlanModalDefaults.usage.should.equal('foo')
-          done()
-        }
-        this.GeoIpLookup.isValidCurrencyParam.returns(false)
-        this.req.query = {
-          number: '42',
-          currency: 'ABC',
-          plan: 'does-not-exist',
-          usage: 'foo',
-        }
-        this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-      })
-    })
-
-    describe('showInrGeoBanner data', function () {
-      it('should return true for Indian Users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans-light-design')
-          opts.showInrGeoBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'IN',
-        })
-        this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-      })
-      it('should return false for US Users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans-light-design')
-          opts.showInrGeoBanner.should.equal(false)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'US',
-        })
-        this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-      })
-    })
-
-    describe('showBrlGeoBanner data', function () {
-      it('should return true for Brazilian users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans-light-design')
-          opts.showBrlGeoBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'BR',
-        })
-        this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-      })
-      it('should return false for US users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans-light-design')
-          opts.showBrlGeoBanner.should.equal(false)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'US',
-        })
-        this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-      })
-    })
-
-    describe('showLATAMBanner', function () {
-      it('should return true for Mexican users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans-light-design')
-          opts.showLATAMBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'MX',
-        })
-        this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-      })
-      it('should return true for Colombian users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans-light-design')
-          opts.showLATAMBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'CO',
-        })
-        this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-      })
-      it('should return true for Chilean users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans-light-design')
-          opts.showLATAMBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'CL',
-        })
-        this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-      })
-      it('should return true for Peruvian users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans-light-design')
-          opts.showLATAMBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'PE',
-        })
-        this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-      })
-      it('should return true for US users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/plans-light-design')
-          opts.showLATAMBanner.should.equal(false)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'US',
-        })
-        this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-      })
-    })
-
-    describe('localCcyAssignment', function () {
-      it('uses formatCurrencyLocalized when variant is enabled', function (done) {
-        this.SplitTestV2Hander.promises.getAssignment
-          .withArgs(this.req, this.res, 'local-ccy-format-v2')
-          .resolves({
-            variant: 'enabled',
-          })
-        this.res.render = (page, opts) => {
-          expect(opts.formatCurrency).to.equal(
-            this.currency.formatCurrencyLocalized
-          )
-          done()
-        }
-        this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-      })
-      it('uses formatCurrencyDefault when variant is default', function (done) {
-        this.res.render = (page, opts) => {
-          expect(opts.formatCurrency).to.equal(
-            this.SubscriptionHelper.formatCurrencyDefault
-          )
-          done()
-        }
-        this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-      })
-    })
-
-    it('should return correct countryCode', function (done) {
-      this.GeoIpLookup.promises.getCurrencyCode.resolves({
-        countryCode: 'MX',
-      })
-      this.res.render = (page, opts) => {
-        expect(opts.countryCode).to.equal('MX')
-        done()
-      }
-      this.SubscriptionController.plansPageLightDesign(this.req, this.res)
-    })
-  })
-
-  describe('interstitialPaymentPage', function () {
-    beforeEach(function () {
-      this.req.ip = '1234.3123.3131.333 313.133.445.666 653.5345.5345.534'
-      this.GeoIpLookup.promises.getCurrencyCode.resolves({
-        currencyCode: this.stubbedCurrencyCode,
-      })
-    })
-
-    describe('with a user without subscription', function () {
-      it('should render the interstitial payment page', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/interstitial-payment')
-          done()
-        }
-        this.SubscriptionController.interstitialPaymentPage(this.req, this.res)
-      })
-    })
-
-    describe('with a user with subscription', function () {
-      it('should redirect to the subscription dashboard', function (done) {
-        this.LimitationsManager.promises.userHasSubscription.resolves({
-          hasSubscription: true,
-        })
-        this.res.redirect = url => {
-          url.should.equal('/user/subscription?hasSubscription=true')
-          done()
-        }
-        this.SubscriptionController.interstitialPaymentPage(this.req, this.res)
-      })
-    })
-
-    describe('showInrGeoBanner data', function () {
-      it('should return true for Indian users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/interstitial-payment')
-          opts.showInrGeoBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'IN',
-        })
-        this.SubscriptionController.interstitialPaymentPage(this.req, this.res)
-      })
-      it('should be false for US users', function (done) {
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'US',
-        })
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/interstitial-payment')
-          opts.showInrGeoBanner.should.equal(false)
-          done()
-        }
-        this.SubscriptionController.interstitialPaymentPage(this.req, this.res)
-      })
-    })
-
-    describe('showBrlGeoBanner data', function () {
-      it('should return true for Brazilian users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/interstitial-payment')
-          opts.showBrlGeoBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'BR',
-        })
-        this.SubscriptionController.interstitialPaymentPage(this.req, this.res)
-      })
-      it('should return false for US users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/interstitial-payment')
-          opts.showBrlGeoBanner.should.equal(false)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'US',
-        })
-        this.SubscriptionController.interstitialPaymentPage(this.req, this.res)
-      })
-    })
-
-    describe('showLATAMBanner', function () {
-      it('should return true for Mexican users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/interstitial-payment')
-          opts.showLATAMBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'MX',
-        })
-        this.SubscriptionController.interstitialPaymentPage(this.req, this.res)
-      })
-      it('should return true for Colombian users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/interstitial-payment')
-          opts.showLATAMBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'CO',
-        })
-        this.SubscriptionController.interstitialPaymentPage(this.req, this.res)
-      })
-      it('should return true for Chilean users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/interstitial-payment')
-          opts.showLATAMBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'CL',
-        })
-        this.SubscriptionController.interstitialPaymentPage(this.req, this.res)
-      })
-      it('should return true for Peruvian users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/interstitial-payment')
-          opts.showLATAMBanner.should.equal(true)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'PE',
-        })
-        this.SubscriptionController.interstitialPaymentPage(this.req, this.res)
-      })
-      it('should return true for US users', function (done) {
-        this.res.render = (page, opts) => {
-          page.should.equal('subscriptions/interstitial-payment')
-          opts.showLATAMBanner.should.equal(false)
-          done()
-        }
-        this.GeoIpLookup.promises.getCurrencyCode.resolves({
-          countryCode: 'US',
-        })
-        this.SubscriptionController.interstitialPaymentPage(this.req, this.res)
-      })
-    })
-
-    it('should return correct countryCode', function (done) {
-      this.GeoIpLookup.promises.getCurrencyCode.resolves({
-        countryCode: 'MX',
-      })
-      this.res.render = (page, opts) => {
-        expect(opts.countryCode).to.equal('MX')
-        done()
-      }
-      this.SubscriptionController.interstitialPaymentPage(this.req, this.res)
-    })
   })
 
   describe('successfulSubscription', function () {
@@ -911,7 +275,10 @@ describe('SubscriptionController', function () {
           title: 'thank_you',
           personalSubscription: 'foo',
           postCheckoutRedirect: undefined,
-          user: this.user,
+          user: {
+            _id: this.user._id,
+            features: this.user.features,
+          },
         })
         done()
       }
@@ -987,58 +354,51 @@ describe('SubscriptionController', function () {
     })
   })
 
-  describe('updateSubscription via post', function () {
-    beforeEach(function (done) {
-      this.res = {
-        redirect() {
-          done()
-        },
-      }
-      sinon.spy(this.res, 'redirect')
-      this.plan_code = '1234'
-      this.req.body.plan_code = this.plan_code
-      this.SubscriptionController.updateSubscription(this.req, this.res)
-    })
-
-    it('should send the user and subscriptionId to the handler', function (done) {
-      this.SubscriptionHandler.updateSubscription
-        .calledWith(this.user, this.plan_code)
-        .should.equal(true)
-      done()
-    })
-
-    it('should redurect to the subscription page', function (done) {
-      this.res.redirect.calledWith('/user/subscription').should.equal(true)
-      done()
-    })
-  })
-
   describe('updateAccountEmailAddress via put', function () {
-    it('should send the user and subscriptionId to RecurlyWrapper', function () {
-      this.res.sendStatus = sinon.spy()
-      this.SubscriptionController.updateAccountEmailAddress(this.req, this.res)
-      this.RecurlyWrapper.updateAccountEmailAddress
-        .calledWith(this.user._id, this.user.email)
-        .should.equal(true)
+    beforeEach(function () {
+      this.req.body = {
+        account_email: 'current_account_email@overleaf.com',
+      }
     })
 
-    it('should respond with 200', function () {
+    it('should send the user and subscriptionId to "updateAccountEmailAddress" hooks', async function () {
       this.res.sendStatus = sinon.spy()
-      this.SubscriptionController.updateAccountEmailAddress(this.req, this.res)
+
+      await this.SubscriptionController.updateAccountEmailAddress(
+        this.req,
+        this.res
+      )
+
+      expect(this.Modules.promises.hooks.fire).to.have.been.calledWith(
+        'updateAccountEmailAddress',
+        this.user._id,
+        this.user.email
+      )
+    })
+
+    it('should respond with 200', async function () {
+      this.res.sendStatus = sinon.spy()
+      await this.SubscriptionController.updateAccountEmailAddress(
+        this.req,
+        this.res
+      )
       this.res.sendStatus.calledWith(200).should.equal(true)
     })
 
-    it('should send the error to the next handler when updating recurly account email fails', function (done) {
-      this.RecurlyWrapper.updateAccountEmailAddress.yields(new Error())
+    it('should send the error to the next handler when updating recurly account email fails', async function () {
+      this.Modules.promises.hooks.fire
+        .withArgs('updateAccountEmailAddress', this.user._id, this.user.email)
+        .rejects(new Error())
+
       this.next = sinon.spy(error => {
-        expect(error).instanceOf(Error)
-        done()
+        expect(error).to.be.instanceOf(Error)
       })
-      this.SubscriptionController.updateAccountEmailAddress(
+      await this.SubscriptionController.updateAccountEmailAddress(
         this.req,
         this.res,
         this.next
       )
+      expect(this.next.calledOnce).to.be.true
     })
   })
 
@@ -1116,29 +476,94 @@ describe('SubscriptionController', function () {
     })
   })
 
-  describe('cancelSubscription', function () {
-    beforeEach(function (done) {
-      this.res = {
-        redirect() {
-          done()
-        },
-      }
-      sinon.spy(this.res, 'redirect')
-      this.SubscriptionController.cancelSubscription(this.req, this.res)
+  describe('pauseSubscription', function () {
+    it('should throw an error if no pause length is provided', async function () {
+      this.res = new MockResponse()
+      this.req = new MockRequest()
+      this.next = sinon.stub()
+      await this.SubscriptionController.pauseSubscription(
+        this.req,
+        this.res,
+        this.next
+      )
+      expect(this.res.statusCode).to.equal(400)
     })
 
-    it('should tell the handler to cancel this user', function (done) {
-      this.SubscriptionHandler.cancelSubscription
+    it('should throw an error if an invalid pause length is provided', async function () {
+      this.res = new MockResponse()
+      this.req = new MockRequest()
+      this.req.params = { pauseCycles: -10 }
+      this.next = sinon.stub()
+      await this.SubscriptionController.pauseSubscription(
+        this.req,
+        this.res,
+        this.next
+      )
+      expect(this.res.statusCode).to.equal(400)
+    })
+
+    it('should return a 200 when requesting a pause', async function () {
+      this.res = new MockResponse()
+      this.req = new MockRequest()
+      this.req.params = { pauseCycles: 3 }
+      this.next = sinon.stub()
+      await this.SubscriptionController.pauseSubscription(
+        this.req,
+        this.res,
+        this.next
+      )
+      expect(this.res.statusCode).to.equal(200)
+    })
+  })
+
+  describe('resumeSubscription', function () {
+    it('should return a 200 when resuming a subscription', async function () {
+      this.res = new MockResponse()
+      this.req = new MockRequest()
+      this.next = sinon.stub()
+      await this.SubscriptionController.resumeSubscription(
+        this.req,
+        this.res,
+        this.next
+      )
+      expect(this.res.statusCode).to.equal(200)
+    })
+  })
+
+  describe('cancelSubscription', function () {
+    it('should tell the handler to cancel this user', async function () {
+      this.next = sinon.stub()
+      await this.SubscriptionController.cancelSubscription(
+        this.req,
+        this.res,
+        this.next
+      )
+      this.SubscriptionHandler.promises.cancelSubscription
         .calledWith(this.user)
         .should.equal(true)
-      done()
     })
 
-    it('should redurect to the subscription page', function (done) {
-      this.res.redirect
-        .calledWith('/user/subscription/canceled')
-        .should.equal(true)
-      done()
+    it('should return a 200 on success', async function () {
+      this.next = sinon.stub()
+      await this.SubscriptionController.cancelSubscription(
+        this.req,
+        this.res,
+        this.next
+      )
+      expect(this.res.statusCode).to.equal(200)
+    })
+
+    it('should call next with error', async function () {
+      this.SubscriptionHandler.promises.cancelSubscription.rejects(
+        new Error('cancel error')
+      )
+      this.next = sinon.stub()
+      await this.SubscriptionController.cancelSubscription(
+        this.req,
+        this.res,
+        this.next
+      )
+      this.next.calledWith(sinon.match.instanceOf(Error)).should.equal(true)
     })
   })
 
@@ -1251,6 +676,599 @@ describe('SubscriptionController', function () {
 
       it('should respond with a 200 status', function () {
         this.res.sendStatus.calledWith(200)
+      })
+    })
+  })
+
+  describe('purchaseAddon', function () {
+    beforeEach(function () {
+      this.SessionManager.getSessionUser.returns(this.user) // Make sure getSessionUser returns the user
+      this.next = sinon.stub()
+      this.req.params = { addOnCode: AI_ADD_ON_CODE } // Mock add-on code
+    })
+
+    it('should return 200 on successful purchase of AI add-on', async function () {
+      await this.SubscriptionController.purchaseAddon(
+        this.req,
+        this.res,
+        this.next
+      )
+      this.res.sendStatus = sinon.spy()
+
+      await this.SubscriptionController.purchaseAddon(
+        this.req,
+        this.res,
+        this.next
+      )
+
+      expect(this.SubscriptionHandler.promises.purchaseAddon).to.have.been
+        .called
+      expect(
+        this.SubscriptionHandler.promises.purchaseAddon
+      ).to.have.been.calledWith(this.user._id, AI_ADD_ON_CODE, 1)
+      expect(
+        this.FeaturesUpdater.promises.refreshFeatures
+      ).to.have.been.calledWith(this.user._id, 'add-on-purchase')
+      expect(this.res.sendStatus).to.have.been.calledWith(200)
+      expect(this.logger.debug).to.have.been.calledWith(
+        { userId: this.user._id, addOnCode: AI_ADD_ON_CODE },
+        'purchasing add-ons'
+      )
+    })
+
+    it('should return 404 if the add-on code is not AI_ADD_ON_CODE', async function () {
+      this.req.params = { addOnCode: 'some-other-addon' }
+      this.res.sendStatus = sinon.spy()
+
+      await this.SubscriptionController.purchaseAddon(
+        this.req,
+        this.res,
+        this.next
+      )
+
+      expect(this.SubscriptionHandler.promises.purchaseAddon).to.not.have.been
+        .called
+      expect(this.FeaturesUpdater.promises.refreshFeatures).to.not.have.been
+        .called
+      expect(this.res.sendStatus).to.have.been.calledWith(404)
+    })
+
+    it('should handle DuplicateAddOnError and send badRequest while sending 200', async function () {
+      this.req.params.addOnCode = AI_ADD_ON_CODE
+      this.SubscriptionHandler.promises.purchaseAddon.rejects(
+        new SubscriptionErrors.DuplicateAddOnError()
+      )
+
+      await this.SubscriptionController.purchaseAddon(
+        this.req,
+        this.res,
+        this.next
+      )
+
+      expect(this.HttpErrorHandler.badRequest).to.have.been.calledWith(
+        this.req,
+        this.res,
+        'Your subscription already includes this add-on',
+        { addon: AI_ADD_ON_CODE }
+      )
+      expect(
+        this.FeaturesUpdater.promises.refreshFeatures
+      ).to.have.been.calledWith(this.user._id, 'add-on-purchase')
+      expect(this.res.sendStatus).to.have.been.calledWith(200)
+    })
+
+    it('should handle PaymentActionRequiredError and return 402 with details', async function () {
+      this.req.params.addOnCode = AI_ADD_ON_CODE
+      const paymentError = new SubscriptionErrors.PaymentActionRequiredError({
+        clientSecret: 'secret123',
+        publicKey: 'pubkey456',
+      })
+      this.SubscriptionHandler.promises.purchaseAddon.rejects(paymentError)
+
+      await this.SubscriptionController.purchaseAddon(
+        this.req,
+        this.res,
+        this.next
+      )
+
+      this.res.status.calledWith(402).should.equal(true)
+      this.res.json
+        .calledWith({
+          message: 'Payment action required',
+          clientSecret: 'secret123',
+          publicKey: 'pubkey456',
+        })
+        .should.equal(true)
+
+      expect(this.FeaturesUpdater.promises.refreshFeatures).to.not.have.been
+        .called
+    })
+  })
+
+  describe('checkSubscriptionPauseStatus', function () {
+    beforeEach(function () {
+      this.user = {
+        _id: 'user-id-123',
+        email: 'test@example.com',
+      }
+    })
+
+    it('should return isPaused: false when user has no subscription', async function () {
+      this.LimitationsManager.promises.userHasSubscription.resolves({
+        subscription: null,
+      })
+
+      const result =
+        await this.SubscriptionController.checkSubscriptionPauseStatus(
+          this.user
+        )
+
+      expect(result).to.deep.equal({ isPaused: false })
+    })
+
+    it('should return isPaused: false when subscription has no paymentProvider', async function () {
+      const subscription = {
+        planCode: 'professional',
+      }
+      this.LimitationsManager.promises.userHasSubscription.resolves({
+        subscription,
+      })
+
+      const result =
+        await this.SubscriptionController.checkSubscriptionPauseStatus(
+          this.user
+        )
+
+      expect(result).to.deep.equal({ isPaused: false })
+    })
+
+    it('should return isPaused: false when subscription has no subscriptionId', async function () {
+      const subscription = {
+        paymentProvider: {
+          service: 'stripe',
+          subscriptionId: null,
+        },
+      }
+      this.LimitationsManager.promises.userHasSubscription.resolves({
+        subscription,
+      })
+
+      const result =
+        await this.SubscriptionController.checkSubscriptionPauseStatus(
+          this.user
+        )
+
+      expect(result).to.deep.equal({ isPaused: false })
+    })
+
+    it('should return isPaused: false when Stripe subscription has no remaining pause cycles', async function () {
+      const subscription = {
+        paymentProvider: {
+          service: 'stripe',
+          subscriptionId: 'sub-123',
+        },
+      }
+      this.LimitationsManager.promises.userHasSubscription.resolves({
+        subscription,
+      })
+
+      const paymentRecord = {
+        subscription: {
+          remainingPauseCycles: 0,
+        },
+      }
+      this.Modules.promises.hooks.fire
+        .withArgs('getPaymentFromRecord', subscription)
+        .resolves([paymentRecord])
+
+      const result =
+        await this.SubscriptionController.checkSubscriptionPauseStatus(
+          this.user
+        )
+
+      expect(result).to.deep.equal({ isPaused: false })
+    })
+
+    it('should return isPaused: false when Stripe subscription has no remainingPauseCycles property', async function () {
+      const subscription = {
+        paymentProvider: {
+          service: 'stripe',
+          subscriptionId: 'sub-123',
+        },
+      }
+      this.LimitationsManager.promises.userHasSubscription.resolves({
+        subscription,
+      })
+
+      const paymentRecord = {
+        subscription: {},
+      }
+      this.Modules.promises.hooks.fire
+        .withArgs('getPaymentFromRecord', subscription)
+        .resolves([paymentRecord])
+
+      const result =
+        await this.SubscriptionController.checkSubscriptionPauseStatus(
+          this.user
+        )
+
+      expect(result).to.deep.equal({ isPaused: false })
+    })
+
+    it('should return isPaused: true with redirect path when Stripe subscription has remaining pause cycles', async function () {
+      const subscription = {
+        paymentProvider: {
+          service: 'stripe',
+          subscriptionId: 'sub-123',
+        },
+      }
+      this.LimitationsManager.promises.userHasSubscription.resolves({
+        subscription,
+      })
+
+      const paymentRecord = {
+        subscription: {
+          remainingPauseCycles: 2,
+        },
+      }
+      this.Modules.promises.hooks.fire
+        .withArgs('getPaymentFromRecord', subscription)
+        .resolves([paymentRecord])
+
+      const result =
+        await this.SubscriptionController.checkSubscriptionPauseStatus(
+          this.user
+        )
+
+      expect(result).to.deep.equal({
+        isPaused: true,
+        redirectPath: '/user/subscription?redirect-reason=subscription-paused',
+      })
+    })
+
+    it('should return isPaused: true when remainingPauseCycles is exactly 1', async function () {
+      const subscription = {
+        paymentProvider: {
+          service: 'stripe',
+          subscriptionId: 'sub-123',
+        },
+      }
+      this.LimitationsManager.promises.userHasSubscription.resolves({
+        subscription,
+      })
+
+      const paymentRecord = {
+        subscription: {
+          remainingPauseCycles: 1,
+        },
+      }
+      this.Modules.promises.hooks.fire
+        .withArgs('getPaymentFromRecord', subscription)
+        .resolves([paymentRecord])
+
+      const result =
+        await this.SubscriptionController.checkSubscriptionPauseStatus(
+          this.user
+        )
+
+      expect(result).to.deep.equal({
+        isPaused: true,
+        redirectPath: '/user/subscription?redirect-reason=subscription-paused',
+      })
+    })
+
+    it('should return isPaused: false when userHasSubscription throws error', async function () {
+      const error = new Error('Something bad happened')
+      this.LimitationsManager.promises.userHasSubscription.rejects(error)
+
+      const result =
+        await this.SubscriptionController.checkSubscriptionPauseStatus(
+          this.user
+        )
+
+      expect(result).to.deep.equal({ isPaused: false })
+    })
+
+    it('should return isPaused: false when getPaymentFromRecord throws error', async function () {
+      const subscription = {
+        paymentProvider: {
+          service: 'stripe',
+          subscriptionId: 'sub-123',
+        },
+      }
+      this.LimitationsManager.promises.userHasSubscription.resolves({
+        subscription,
+      })
+
+      const error = new Error('Something bad happened')
+      this.Modules.promises.hooks.fire
+        .withArgs('getPaymentFromRecord', subscription)
+        .rejects(error)
+
+      const result =
+        await this.SubscriptionController.checkSubscriptionPauseStatus(
+          this.user
+        )
+
+      expect(result).to.deep.equal({ isPaused: false })
+    })
+
+    it('should return isPaused: false when Recurly subscription is not paused', async function () {
+      const subscription = {
+        recurlySubscription_id: 'uuid-123',
+        recurlyStatus: {
+          state: 'active',
+        },
+      }
+      this.LimitationsManager.promises.userHasSubscription.resolves({
+        subscription,
+      })
+
+      const result =
+        await this.SubscriptionController.checkSubscriptionPauseStatus(
+          this.user
+        )
+
+      expect(result).to.deep.equal({ isPaused: false })
+    })
+
+    it('should return isPaused: true when Recurly subscription is paused', async function () {
+      const subscription = {
+        recurlySubscription_id: 'uuid-123',
+        recurlyStatus: {
+          state: 'paused',
+        },
+      }
+      this.LimitationsManager.promises.userHasSubscription.resolves({
+        subscription,
+      })
+
+      const result =
+        await this.SubscriptionController.checkSubscriptionPauseStatus(
+          this.user
+        )
+
+      expect(result).to.deep.equal({
+        isPaused: true,
+        redirectPath: '/user/subscription?redirect-reason=subscription-paused',
+      })
+    })
+
+    it('should return isPaused: true when Recurly subscription has pending pause cycles', async function () {
+      const subscription = {
+        recurlySubscription_id: 'uuid-123',
+        recurlyStatus: {
+          state: 'active',
+        },
+      }
+      this.LimitationsManager.promises.userHasSubscription.resolves({
+        subscription,
+      })
+
+      const recurlySubscriptionData = {
+        remaining_pause_cycles: 2,
+      }
+      this.RecurlyWrapper.promises.getSubscription.resolves(
+        recurlySubscriptionData
+      )
+
+      const result =
+        await this.SubscriptionController.checkSubscriptionPauseStatus(
+          this.user
+        )
+
+      expect(result).to.deep.equal({
+        isPaused: true,
+        redirectPath: '/user/subscription?redirect-reason=subscription-paused',
+      })
+      expect(
+        this.RecurlyWrapper.promises.getSubscription
+      ).to.have.been.calledWith('uuid-123')
+    })
+
+    it('should return isPaused: false when Recurly subscription has no remaining pause cycles', async function () {
+      const subscription = {
+        recurlySubscription_id: 'uuid-123',
+        recurlyStatus: {
+          state: 'active',
+        },
+      }
+      this.LimitationsManager.promises.userHasSubscription.resolves({
+        subscription,
+      })
+
+      const recurlySubscriptionData = {
+        remaining_pause_cycles: 0,
+      }
+      this.RecurlyWrapper.promises.getSubscription.resolves(
+        recurlySubscriptionData
+      )
+
+      const result =
+        await this.SubscriptionController.checkSubscriptionPauseStatus(
+          this.user
+        )
+
+      expect(result).to.deep.equal({ isPaused: false })
+    })
+
+    it('should return isPaused: false when Recurly subscription has no remaining_pause_cycles property', async function () {
+      const subscription = {
+        recurlySubscription_id: 'uuid-123',
+        recurlyStatus: {
+          state: 'active',
+        },
+      }
+      this.LimitationsManager.promises.userHasSubscription.resolves({
+        subscription,
+      })
+
+      const recurlySubscriptionData = {}
+      this.RecurlyWrapper.promises.getSubscription.resolves(
+        recurlySubscriptionData
+      )
+
+      const result =
+        await this.SubscriptionController.checkSubscriptionPauseStatus(
+          this.user
+        )
+
+      expect(result).to.deep.equal({ isPaused: false })
+    })
+
+    it('should return isPaused: false when Recurly API call fails', async function () {
+      const subscription = {
+        recurlySubscription_id: 'uuid-123',
+        recurlyStatus: {
+          state: 'active',
+        },
+      }
+      this.LimitationsManager.promises.userHasSubscription.resolves({
+        subscription,
+      })
+
+      const error = new Error('Recurly API failed')
+      this.RecurlyWrapper.promises.getSubscription.rejects(error)
+
+      const result =
+        await this.SubscriptionController.checkSubscriptionPauseStatus(
+          this.user
+        )
+
+      expect(result).to.deep.equal({ isPaused: false })
+    })
+  })
+
+  describe('previewAddonPurchase', function () {
+    beforeEach(function () {
+      this.req = new MockRequest()
+      this.req.params = { addOnCode: 'assistant' }
+      this.req.query = { purchaseReferrer: 'fake-referrer' }
+      this.res = new MockResponse()
+
+      this.Modules.promises.hooks.fire
+        .withArgs('getPaymentMethod')
+        .resolves(['fake-method'])
+      this.SubscriptionLocator.promises.getUsersSubscription.resolves(null)
+    })
+
+    describe('when user has manual or custom subscription', function () {
+      it('should redirect with ai-assist-unavailable when subscription has customAccount = true', async function () {
+        const customSubscription = {
+          _id: 'sub-123',
+          customAccount: true,
+          collectionMethod: 'automatic',
+        }
+        this.SubscriptionLocator.promises.getUsersSubscription.resolves(
+          customSubscription
+        )
+
+        this.res.redirect = sinon.stub()
+
+        await this.SubscriptionController.previewAddonPurchase(
+          this.req,
+          this.res
+        )
+
+        expect(this.res.redirect).to.have.been.calledWith(
+          '/user/subscription?redirect-reason=ai-assist-unavailable'
+        )
+      })
+
+      it('should redirect with ai-assist-unavailable when subscription has collectionMethod = manual', async function () {
+        const manualSubscription = {
+          _id: 'sub-123',
+          customAccount: false,
+          collectionMethod: 'manual',
+        }
+        this.SubscriptionLocator.promises.getUsersSubscription.resolves(
+          manualSubscription
+        )
+
+        this.res.redirect = sinon.stub()
+
+        await this.SubscriptionController.previewAddonPurchase(
+          this.req,
+          this.res
+        )
+
+        expect(this.res.redirect).to.have.been.calledWith(
+          '/user/subscription?redirect-reason=ai-assist-unavailable'
+        )
+      })
+
+      it('should redirect with ai-assist-unavailable when subscription has both customAccount and manual collection', async function () {
+        const customManualSubscription = {
+          _id: 'sub-123',
+          customAccount: true,
+          collectionMethod: 'manual',
+        }
+        this.SubscriptionLocator.promises.getUsersSubscription.resolves(
+          customManualSubscription
+        )
+
+        this.res.redirect = sinon.stub()
+
+        await this.SubscriptionController.previewAddonPurchase(
+          this.req,
+          this.res
+        )
+
+        expect(this.res.redirect).to.have.been.calledWith(
+          '/user/subscription?redirect-reason=ai-assist-unavailable'
+        )
+      })
+    })
+
+    describe('when user has normal subscription', function () {
+      it('should proceed with preview when subscription is not manual or custom', async function () {
+        const normalSubscription = {
+          _id: 'sub-123',
+          customAccount: false,
+          collectionMethod: 'automatic',
+        }
+        this.SubscriptionLocator.promises.getUsersSubscription.resolves(
+          normalSubscription
+        )
+
+        this.res.render = sinon.stub()
+
+        await this.SubscriptionController.previewAddonPurchase(
+          this.req,
+          this.res
+        )
+
+        expect(this.res.render).to.have.been.calledWith(
+          'subscriptions/preview-change'
+        )
+        expect(
+          this.SubscriptionHandler.promises.previewAddonPurchase
+        ).to.have.been.calledWith(this.user._id, 'assistant')
+      })
+
+      it('should proceed with preview when customAccount is undefined and collectionMethod is automatic', async function () {
+        const normalSubscription = {
+          _id: 'sub-123',
+          // customAccount: undefined (not set)
+          collectionMethod: 'automatic',
+        }
+        this.SubscriptionLocator.promises.getUsersSubscription.resolves(
+          normalSubscription
+        )
+
+        this.res.render = sinon.stub()
+
+        await this.SubscriptionController.previewAddonPurchase(
+          this.req,
+          this.res
+        )
+
+        expect(this.res.render).to.have.been.calledWith(
+          'subscriptions/preview-change'
+        )
+        expect(
+          this.SubscriptionHandler.promises.previewAddonPurchase
+        ).to.have.been.calledWith(this.user._id, 'assistant')
       })
     })
   })

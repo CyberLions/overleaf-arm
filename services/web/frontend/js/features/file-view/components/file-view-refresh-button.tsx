@@ -6,13 +6,12 @@ import {
   useState,
 } from 'react'
 import { useTranslation } from 'react-i18next'
-import Icon from '@/shared/components/icon'
 import { postJSON } from '@/infrastructure/fetch-json'
 import { useProjectContext } from '@/shared/context/project-context'
 import type { BinaryFile } from '../types/binary-file'
 import { Nullable } from '../../../../../types/utils'
 import importOverleafModules from '../../../../macros/import-overleaf-module.macro'
-import OLButton from '@/features/ui/components/ol/ol-button'
+import OLButton from '@/shared/components/ol/ol-button'
 import { sendMB } from '@/infrastructure/event-tracking'
 import useIsMounted from '@/shared/hooks/use-is-mounted'
 
@@ -32,7 +31,7 @@ export default function FileViewRefreshButton({
   setRefreshError,
   file,
 }: FileViewRefreshButtonProps) {
-  const { _id: projectId } = useProjectContext()
+  const { projectId } = useProjectContext()
   const [refreshing, setRefreshing] = useState(false)
   const isMountedRef = useIsMounted()
 
@@ -103,14 +102,7 @@ function FileViewRefreshButtonDefault({
       onClick={() => refreshFile(null)}
       disabled={refreshing}
       isLoading={refreshing}
-      bs3Props={{
-        loading: (
-          <>
-            <Icon type="refresh" spin={refreshing} fw />{' '}
-            <span>{refreshing ? `${t('refreshing')}…` : t('refresh')}</span>
-          </>
-        ),
-      }}
+      loadingLabel={t('refreshing')}
     >
       {t('refresh')}
     </OLButton>

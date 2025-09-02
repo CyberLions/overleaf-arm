@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import UserHelper from './helpers/User.js'
+import UserHelper from './helpers/User.mjs'
 import logger from '@overleaf/logger'
 import sinon from 'sinon'
 import { db } from '../../../app/src/infrastructure/mongodb.js'
@@ -125,7 +125,9 @@ describe('Add secondary email address confirmation code email', function () {
       })
 
       expect(res.response.statusCode).to.equal(409)
-      expect(res.body.message.text).to.equal('This email is already registered')
+      expect(res.body.message.text).to.equal(
+        'This email address is already associated with a different Overleaf account.'
+      )
     })
   })
 

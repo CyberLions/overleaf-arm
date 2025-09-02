@@ -19,7 +19,7 @@ describe('UserGetter', function () {
   beforeEach(function () {
     const confirmedAt = new Date()
     this.fakeUser = {
-      _id: '12390i',
+      _id: new ObjectId(),
       email: 'email2@foo.bar',
       emails: [
         {
@@ -45,6 +45,15 @@ describe('UserGetter', function () {
     }
     this.getUserAffiliations = sinon.stub().resolves([])
 
+    this.Modules = {
+      promises: { hooks: { fire: sinon.stub().resolves() } },
+    }
+    this.AsyncLocalStorage = {
+      storage: {
+        getStore: sinon.stub().returns(undefined),
+      },
+    }
+
     this.UserGetter = SandboxedModule.require(modulePath, {
       requires: {
         '../Helpers/Mongo': { normalizeQuery, normalizeMultiQuery },
@@ -63,6 +72,8 @@ describe('UserGetter', function () {
         '../../models/User': {
           User: (this.User = {}),
         },
+        '../../infrastructure/Modules': this.Modules,
+        '../../infrastructure/AsyncLocalStorage': this.AsyncLocalStorage,
       },
     })
   })
@@ -110,6 +121,17 @@ describe('UserGetter', function () {
           { projection }
         )
         users.should.deep.equal([this.fakeUser])
+        done()
+      })
+    })
+
+    it('should not call mongo with empty list', function (done) {
+      const query = []
+      const projection = { email: 1 }
+      this.UserGetter.getUsers(query, projection, (error, users) => {
+        expect(error).to.not.exist
+        expect(users).to.deep.equal([])
+        expect(this.find).to.not.have.been.called
         done()
       })
     })
@@ -271,19 +293,21 @@ describe('UserGetter', function () {
     })
 
     it('should get user when it has no emails field', function (done) {
-      this.fakeUser = {
+      this.fakeUserNoEmails = {
         _id: '12390i',
         email: 'email2@foo.bar',
       }
-      this.UserGetter.promises.getUser = sinon.stub().resolves(this.fakeUser)
+      this.UserGetter.promises.getUser = sinon
+        .stub()
+        .resolves(this.fakeUserNoEmails)
       const projection = { email: 1, emails: 1, samlIdentifiers: 1 }
       this.UserGetter.getUserFullEmails(
-        this.fakeUser._id,
+        this.fakeUserNoEmails._id,
         (error, fullEmails) => {
           expect(error).to.not.exist
           this.UserGetter.promises.getUser.called.should.equal(true)
           this.UserGetter.promises.getUser
-            .calledWith(this.fakeUser._id, projection)
+            .calledWith(this.fakeUserNoEmails._id, projection)
             .should.equal(true)
           assert.deepEqual(fullEmails, [])
           done()
@@ -390,8 +414,8 @@ describe('UserGetter', function () {
             .toDate()
           const confirmed2 = moment()
             .subtract(maxConfirmationMonths, 'months')
-            .add(15, 'days')
-            .toDate() // expires in 15 days
+            .add(30, 'days')
+            .toDate() // expires in 30 days and reconfirmNotificationDays is set to 14
           const lastDayToReconfirm2 = moment(confirmed2)
             .add(maxConfirmationMonths, 'months')
             .toDate()
@@ -945,6 +969,50 @@ describe('UserGetter', function () {
         )
       })
 
+      it('should flag to show notification if v2 shows as reconfirmation upcoming but v1 does not', function (done) {
+        const email = 'abc123@test.com'
+        const { maxConfirmationMonths } = institutionNonSSO
+
+        const datePastReconfirmation = moment()
+          .subtract(maxConfirmationMonths, 'months')
+          .add(3, 'day')
+          .toDate()
+
+        const dateNotPastReconfirmation = moment().add(1, 'month').toDate()
+
+        const affiliationsData = [
+          {
+            email,
+            licence: 'free',
+            institution: institutionNonSSO,
+            last_day_to_reconfirm: dateNotPastReconfirmation,
+          },
+        ]
+        const user = {
+          _id: '12390i',
+          email,
+          emails: [
+            {
+              email,
+              confirmedAt: datePastReconfirmation,
+              default: true,
+            },
+          ],
+        }
+        this.getUserAffiliations.resolves(affiliationsData)
+        this.UserGetter.promises.getUser = sinon.stub().resolves(user)
+        this.UserGetter.getUserFullEmails(
+          this.fakeUser._id,
+          (error, fullEmails) => {
+            expect(error).to.not.exist
+            expect(
+              fullEmails[0].affiliation.inReconfirmNotificationPeriod
+            ).to.equal(true)
+            done()
+          }
+        )
+      })
+
       describe('cachedLastDayToReconfirm', function () {
         const email = 'abc123@test.com'
         const confirmedAt = new Date('2019-07-11T18:25:01.639Z')
@@ -1004,6 +1072,102 @@ describe('UserGetter', function () {
             lastDay
           )
         })
+      })
+    })
+
+    describe('caching full emails data if run inside AsyncLocalStorage context', function () {
+      it('should store the data in the AsyncLocalStorage store', async function () {
+        this.store = {}
+        this.AsyncLocalStorage.storage.getStore.returns(this.store)
+        this.UserGetter.promises.getUser = sinon.stub().resolves(this.fakeUser)
+        this.getUserAffiliations.resolves([
+          {
+            email: 'email1@foo.bar',
+            licence: 'professional',
+            institution: {},
+          },
+        ])
+        const fullEmails = await this.UserGetter.promises.getUserFullEmails(
+          this.fakeUser._id
+        )
+        expect(this.UserGetter.promises.getUser).to.have.been.calledOnce
+        expect(this.getUserAffiliations).to.have.been.calledOnce
+        expect(fullEmails).to.be.an('array')
+        expect(fullEmails.length).to.equal(2)
+        expect(this.store.userFullEmails[this.fakeUser._id]).to.deep.equal(
+          fullEmails
+        )
+      })
+
+      it('should fetch data from the store if available', async function () {
+        this.store = {
+          userFullEmails: {
+            [this.fakeUser._id]: [{ email: '1' }, { email: '2' }],
+          },
+        }
+        this.AsyncLocalStorage.storage.getStore.returns(this.store)
+        this.UserGetter.promises.getUser = sinon.stub().resolves(this.fakeUser)
+        const fullEmails = await this.UserGetter.promises.getUserFullEmails(
+          this.fakeUser._id,
+          this.req
+        )
+        expect(this.UserGetter.promises.getUser).to.not.have.been.called
+        expect(this.getUserAffiliations).to.not.have.been.called
+        expect(fullEmails).to.be.an('array')
+        expect(fullEmails.length).to.equal(2)
+        expect(this.store.userFullEmails[this.fakeUser._id]).to.deep.equal(
+          fullEmails
+        )
+      })
+
+      it('should not return cached data for different user ids', async function () {
+        this.store = {}
+        this.AsyncLocalStorage.storage.getStore.returns(this.store)
+        this.UserGetter.promises.getUser = sinon.stub().resolves(this.fakeUser)
+        const fullEmails = await this.UserGetter.promises.getUserFullEmails(
+          this.fakeUser._id,
+          this.req
+        )
+        expect(this.UserGetter.promises.getUser).to.have.been.calledOnce
+        expect(this.getUserAffiliations).to.have.been.calledOnce
+        expect(fullEmails).to.be.an('array')
+        expect(fullEmails.length).to.equal(2)
+        this.otherUser = {
+          _id: new ObjectId(),
+          email: 'other@foo.bar',
+          emails: [
+            {
+              email: 'other@foo.bar',
+              reversedHostname: 'rab.oof',
+              confirmedAt: new Date(),
+              lastConfirmedAt: new Date(),
+            },
+          ],
+        }
+        this.UserGetter.promises.getUser.resolves(this.otherUser)
+        this.getUserAffiliations.resolves([
+          {
+            email: 'other@foo.bar',
+            licence: 'professional',
+            institution: {},
+          },
+        ])
+        const fullEmailsOther =
+          await this.UserGetter.promises.getUserFullEmails(
+            this.otherUser._id,
+            this.req
+          )
+        expect(this.UserGetter.promises.getUser).to.have.been.calledTwice
+        expect(this.getUserAffiliations).to.have.been.calledTwice
+        expect(fullEmailsOther).to.not.deep.equal(fullEmails)
+        expect(fullEmailsOther).to.be.an('array')
+        expect(fullEmailsOther.length).to.equal(1)
+        expect(this.store.userFullEmails[this.fakeUser._id]).to.deep.equal(
+          fullEmails
+        )
+        expect(this.store.userFullEmails[this.otherUser._id]).to.deep.equal(
+          fullEmailsOther
+        )
       })
     })
   })
@@ -1213,6 +1377,58 @@ describe('UserGetter', function () {
         expect(err).not.to.exist
         done()
       })
+    })
+  })
+
+  describe('getUserFeatures', function () {
+    beforeEach(function () {
+      this.Modules.promises.hooks.fire = sinon.stub().resolves()
+      this.fakeUser.features = {}
+    })
+
+    it('should return user features', function (done) {
+      this.fakeUser.features = { feature1: true, feature2: false }
+      this.UserGetter.getUserFeatures(new ObjectId(), (error, features) => {
+        expect(error).to.not.exist
+        expect(features).to.deep.equal(this.fakeUser.features)
+        done()
+      })
+    })
+
+    it('should return user features when using promises', async function () {
+      this.fakeUser.features = { feature1: true, feature2: false }
+      const features = await this.UserGetter.promises.getUserFeatures(
+        this.fakeUser._id
+      )
+      expect(features).to.deep.equal(this.fakeUser.features)
+    })
+
+    it('should take into account features overrides from modules', async function () {
+      // this case occurs when the user has bought the ai bundle on WF, which should include our error assistant
+      const bundleFeatures = { aiErrorAssistant: true }
+      this.fakeUser.features = { aiErrorAssistant: false }
+      this.Modules.promises.hooks.fire = sinon.stub().resolves([bundleFeatures])
+      const features = await this.UserGetter.promises.getUserFeatures(
+        this.fakeUser._id
+      )
+      expect(features).to.deep.equal(bundleFeatures)
+      this.Modules.promises.hooks.fire.should.have.been.calledWith(
+        'getModuleProvidedFeatures',
+        this.fakeUser._id
+      )
+    })
+
+    it('should handle modules not returning any features', async function () {
+      this.Modules.promises.hooks.fire = sinon.stub().resolves([])
+      this.fakeUser.features = { test: true }
+      const features = await this.UserGetter.promises.getUserFeatures(
+        this.fakeUser._id
+      )
+      expect(features).to.deep.equal({ test: true })
+      this.Modules.promises.hooks.fire.should.have.been.calledWith(
+        'getModuleProvidedFeatures',
+        this.fakeUser._id
+      )
     })
   })
 })

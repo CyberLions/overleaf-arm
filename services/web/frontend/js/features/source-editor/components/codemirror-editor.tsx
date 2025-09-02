@@ -7,18 +7,18 @@ import CodeMirrorSearch from './codemirror-search'
 import { CodeMirrorToolbar } from './codemirror-toolbar'
 import { CodemirrorOutline } from './codemirror-outline'
 import { CodeMirrorCommandTooltip } from './codemirror-command-tooltip'
-import { dispatchTimer } from '../../../infrastructure/cm6-performance'
 import importOverleafModules from '../../../../macros/import-overleaf-module.macro'
 import { FigureModal } from './figure-modal/figure-modal'
-import { ReviewPanelProviders } from '@/features/review-panel-new/context/review-panel-providers'
-import { ReviewPanelMigration } from '@/features/source-editor/components/review-panel/review-panel-migration'
-import ReviewTooltipMenu from '@/features/review-panel-new/components/review-tooltip-menu'
-import { useFeatureFlag } from '@/shared/context/split-test-context'
+import { ReviewPanelProviders } from '@/features/review-panel/context/review-panel-providers'
+import { ReviewPanelRoot } from '@/features/review-panel/components/review-panel-root'
+import ReviewTooltipMenu from '@/features/review-panel/components/review-tooltip-menu'
 import {
   CodeMirrorStateContext,
   CodeMirrorViewContext,
 } from './codemirror-context'
 import MathPreviewTooltip from './math-preview-tooltip'
+import { useToolbarMenuBarEditorCommands } from '@/features/ide-redesign/hooks/use-toolbar-menu-editor-commands'
+import { useProjectContext } from '@/shared/context/project-context'
 
 // TODO: remove this when definitely no longer used
 export * from './codemirror-context'
@@ -39,26 +39,19 @@ function CodeMirrorEditor() {
 
   const isMounted = useIsMounted()
 
-  const newReviewPanel = useFeatureFlag('review-panel-redesign')
-  const enableMathPreview = useFeatureFlag('math-preview')
-
   // create the view using the initial state and intercept transactions
   const viewRef = useRef<EditorView | null>(null)
   if (viewRef.current === null) {
-    const timer = dispatchTimer()
-
     // @ts-ignore (disable EditContext-based editing until stable)
     EditorView.EDIT_CONTEXT = false
 
     const view = new EditorView({
       state,
       dispatchTransactions: trs => {
-        timer.start(trs)
         view.update(trs)
         if (isMounted.current) {
           setState(view.state)
         }
-        timer.end(trs, view)
       },
     })
     viewRef.current = view
@@ -67,31 +60,40 @@ function CodeMirrorEditor() {
   return (
     <CodeMirrorStateContext.Provider value={state}>
       <CodeMirrorViewContext.Provider value={viewRef.current}>
-        <ReviewPanelProviders>
-          <CodemirrorOutline />
-          <CodeMirrorView />
-          <FigureModal />
-          <CodeMirrorSearch />
-          <CodeMirrorToolbar />
-          {sourceEditorToolbarComponents.map(
-            ({ import: { default: Component }, path }) => (
-              <Component key={path} />
-            )
-          )}
-          <CodeMirrorCommandTooltip />
-
-          {enableMathPreview && <MathPreviewTooltip />}
-          {newReviewPanel && <ReviewTooltipMenu />}
-          <ReviewPanelMigration />
-
-          {sourceEditorComponents.map(
-            ({ import: { default: Component }, path }) => (
-              <Component key={path} />
-            )
-          )}
-        </ReviewPanelProviders>
+        <CodeMirrorEditorComponents />
       </CodeMirrorViewContext.Provider>
     </CodeMirrorStateContext.Provider>
+  )
+}
+
+function CodeMirrorEditorComponents() {
+  useToolbarMenuBarEditorCommands()
+  const { features } = useProjectContext()
+
+  return (
+    <ReviewPanelProviders>
+      <CodemirrorOutline />
+      <CodeMirrorView />
+      <FigureModal />
+      <CodeMirrorSearch />
+      <CodeMirrorToolbar />
+      {sourceEditorToolbarComponents.map(
+        ({ import: { default: Component }, path }) => (
+          <Component key={path} />
+        )
+      )}
+      <CodeMirrorCommandTooltip />
+
+      <MathPreviewTooltip />
+      {features.trackChangesVisible && <ReviewTooltipMenu />}
+      {features.trackChangesVisible && <ReviewPanelRoot />}
+
+      {sourceEditorComponents.map(
+        ({ import: { default: Component }, path }) => (
+          <Component key={path} />
+        )
+      )}
+    </ReviewPanelProviders>
   )
 }
 

@@ -58,6 +58,7 @@ const UserSchema = new Schema(
       enrolledAt: { type: Date },
     },
     isAdmin: { type: Boolean, default: false },
+    adminRoles: { type: Array },
     staffAccess: {
       publisherMetrics: { type: Boolean, default: false },
       publisherManagement: { type: Boolean, default: false },
@@ -97,6 +98,9 @@ const UserSchema = new Schema(
       fontFamily: { type: String },
       lineHeight: { type: String },
       mathPreview: { type: Boolean, default: true },
+      breadcrumbs: { type: Boolean, default: true },
+      referencesSearchMode: { type: String, default: 'advanced' }, // 'advanced' or 'simple'
+      enableNewEditor: { type: Boolean },
     },
     features: {
       collaborators: {
@@ -168,7 +172,6 @@ const UserSchema = new Schema(
           zotero: { type: Boolean },
           referencesSearch: { type: Boolean },
           symbolPalette: { type: Boolean },
-          compileAssistant: { type: Boolean },
         },
       },
     ],
@@ -194,10 +197,16 @@ const UserSchema = new Schema(
     writefull: {
       enabled: { type: Boolean, default: null },
       autoCreatedAccount: { type: Boolean, default: false },
+      isPremium: { type: Boolean, default: false },
+      premiumSource: { type: String, default: null },
+    },
+    aiErrorAssistant: {
+      enabled: { type: Boolean, default: true },
     },
     alphaProgram: { type: Boolean, default: false }, // experimental features
     betaProgram: { type: Boolean, default: false },
     labsProgram: { type: Boolean, default: false },
+    labsExperiments: { type: Array, default: [] },
     overleaf: {
       id: { type: Number },
       accessToken: { type: String },
@@ -217,6 +226,9 @@ const UserSchema = new Schema(
     analyticsId: { type: String },
     completedTutorials: Schema.Types.Mixed,
     suspended: { type: Boolean },
+    dsMobileApp: {
+      subscribed: { type: Boolean },
+    },
   },
   { minimize: false }
 )

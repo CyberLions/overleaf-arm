@@ -43,7 +43,7 @@ function sendConfirmationEmail(userId, email, emailTemplate, callback) {
   )
 }
 
-async function sendConfirmationCode(email, isSecondary) {
+async function sendConfirmationCode(email, welcomeUser) {
   if (!EmailHelper.parseEmail(email)) {
     throw new Error('invalid email')
   }
@@ -55,7 +55,7 @@ async function sendConfirmationCode(email, isSecondary) {
   await EmailHandler.promises.sendEmail('confirmCode', {
     to: email,
     confirmCode,
-    isSecondary,
+    welcomeUser,
     category: ['ConfirmEmail'],
   })
 
@@ -63,28 +63,6 @@ async function sendConfirmationCode(email, isSecondary) {
     confirmCode,
     confirmCodeExpiresTimestamp,
   }
-}
-
-async function sendReconfirmationEmail(userId, email) {
-  email = EmailHelper.parseEmail(email)
-  if (!email) {
-    throw new Error('invalid email')
-  }
-
-  const data = { user_id: userId, email }
-  const token = await OneTimeTokenHandler.promises.getNewToken(
-    TOKEN_USE,
-    data,
-    { expiresIn: TOKEN_EXPIRY_IN_S }
-  )
-
-  const emailOptions = {
-    to: email,
-    confirmEmailUrl: `${settings.siteUrl}/user/emails/confirm?token=${token}`,
-    sendingUser_id: userId,
-  }
-
-  await EmailHandler.promises.sendEmail('reconfirmEmail', emailOptions)
 }
 
 async function confirmEmailFromToken(req, token) {
@@ -123,9 +101,6 @@ async function confirmEmailFromToken(req, token) {
 
 const UserEmailsConfirmationHandler = {
   sendConfirmationEmail,
-
-  sendReconfirmationEmail: callbackify(sendReconfirmationEmail),
-
   confirmEmailFromToken: callbackify(confirmEmailFromToken),
 }
 
@@ -133,7 +108,6 @@ UserEmailsConfirmationHandler.promises = {
   sendConfirmationEmail: promisify(sendConfirmationEmail),
   confirmEmailFromToken,
   sendConfirmationCode,
-  sendReconfirmationEmail,
 }
 
 module.exports = UserEmailsConfirmationHandler

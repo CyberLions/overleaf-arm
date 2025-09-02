@@ -5,7 +5,6 @@ import {
   useMemo,
   FormEventHandler,
 } from 'react'
-import Icon from '../../../../../shared/components/icon'
 import FileTreeCreateNameInput from '../file-tree-create-name-input'
 import { useTranslation } from 'react-i18next'
 import { useUserProjects } from '../../../hooks/use-user-projects'
@@ -20,13 +19,12 @@ import * as eventTracking from '../../../../../infrastructure/event-tracking'
 import { File } from '@/features/source-editor/utils/file'
 import { Project } from '../../../../../../../types/project'
 import getMeta from '@/utils/meta'
-import OLButton from '@/features/ui/components/ol/ol-button'
-import OLFormGroup from '@/features/ui/components/ol/ol-form-group'
-import OLFormLabel from '@/features/ui/components/ol/ol-form-label'
-import OLForm from '@/features/ui/components/ol/ol-form'
-import OLFormSelect from '@/features/ui/components/ol/ol-form-select'
-import BootstrapVersionSwitcher from '@/features/ui/components/bootstrap-5/bootstrap-version-switcher'
-import { Spinner } from 'react-bootstrap-5'
+import OLButton from '@/shared/components/ol/ol-button'
+import OLFormGroup from '@/shared/components/ol/ol-form-group'
+import OLFormLabel from '@/shared/components/ol/ol-form-label'
+import OLForm from '@/shared/components/ol/ol-form'
+import OLFormSelect from '@/shared/components/ol/ol-form-select'
+import { Spinner } from 'react-bootstrap'
 
 export default function FileTreeImportFromProject() {
   const { t } = useTranslation()
@@ -52,7 +50,7 @@ export default function FileTreeImportFromProject() {
 
   // use the basename of a path as the file name
   const setNameFromPath = useCallback(
-    path => {
+    (path: string) => {
       const filename = path.split('/').pop()
 
       if (filename) {
@@ -193,7 +191,7 @@ function SelectProject({
   setSelectedProject,
 }: SelectProjectProps) {
   const { t } = useTranslation()
-  const { _id: projectId } = useProjectContext()
+  const { projectId } = useProjectContext()
 
   const { data, error, loading } = useUserProjects()
 
@@ -216,16 +214,11 @@ function SelectProject({
       {loading && (
         <span>
           &nbsp;
-          <BootstrapVersionSwitcher
-            bs3={<Icon type="spinner" spin />}
-            bs5={
-              <Spinner
-                animation="border"
-                aria-hidden="true"
-                size="sm"
-                role="status"
-              />
-            }
+          <Spinner
+            animation="border"
+            aria-hidden="true"
+            size="sm"
+            role="status"
           />
         </span>
       )}
@@ -287,16 +280,11 @@ function SelectProjectOutputFile({
       {loading && (
         <span>
           &nbsp;
-          <BootstrapVersionSwitcher
-            bs3={<Icon type="spinner" spin />}
-            bs5={
-              <Spinner
-                animation="border"
-                aria-hidden="true"
-                size="sm"
-                role="status"
-              />
-            }
+          <Spinner
+            animation="border"
+            aria-hidden="true"
+            size="sm"
+            role="status"
           />
         </span>
       )}
@@ -351,16 +339,11 @@ function SelectProjectEntity({
       {loading && (
         <span>
           &nbsp;
-          <BootstrapVersionSwitcher
-            bs3={<Icon type="spinner" spin />}
-            bs5={
-              <Spinner
-                animation="border"
-                aria-hidden="true"
-                size="sm"
-                role="status"
-              />
-            }
+          <Spinner
+            animation="border"
+            aria-hidden="true"
+            size="sm"
+            role="status"
           />
         </span>
       )}

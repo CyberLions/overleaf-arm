@@ -9,7 +9,7 @@ const V1Api = require('../V1/V1Api')
 const crypto = require('crypto')
 const { callbackifyAll } = require('@overleaf/promise-utils')
 const Analytics = require('../Analytics/AnalyticsManager')
-
+const Features = require('../../infrastructure/Features')
 const READ_AND_WRITE_TOKEN_PATTERN = '([0-9]+[a-z]{6,12})'
 const READ_ONLY_TOKEN_PATTERN = '([a-z]{12})'
 
@@ -151,12 +151,18 @@ const TokenAccessHandler = {
     throw new Error('invalid token type')
   },
 
-  async addReadOnlyUserToProject(userId, projectId) {
+  async addReadOnlyUserToProject(userId, projectId, ownerId) {
+    if (!Features.hasFeature('link-sharing')) {
+      throw new Error('link sharing is disabled')
+    }
     userId = new ObjectId(userId.toString())
     projectId = new ObjectId(projectId.toString())
     Analytics.recordEventForUserInBackground(userId, 'project-joined', {
-      mode: 'read-only',
+      role: PrivilegeLevels.READ_ONLY,
       projectId: projectId.toString(),
+      source: 'link-sharing',
+      ownerId: ownerId.toString(),
+      mode: 'view',
     })
 
     return await Project.updateOne(
@@ -165,24 +171,6 @@ const TokenAccessHandler = {
       },
       {
         $addToSet: { tokenAccessReadOnly_refs: userId },
-      }
-    ).exec()
-  },
-
-  async addReadAndWriteUserToProject(userId, projectId) {
-    userId = new ObjectId(userId.toString())
-    projectId = new ObjectId(projectId.toString())
-    Analytics.recordEventForUserInBackground(userId, 'project-joined', {
-      mode: 'read-write',
-      projectId: projectId.toString(),
-    })
-
-    return await Project.updateOne(
-      {
-        _id: projectId,
-      },
-      {
-        $addToSet: { tokenAccessReadAndWrite_refs: userId },
       }
     ).exec()
   },
@@ -217,6 +205,9 @@ const TokenAccessHandler = {
   },
 
   grantSessionTokenAccess(req, projectId, token) {
+    if (!Features.hasFeature('link-sharing')) {
+      throw new Error('link sharing is disabled')
+    }
     if (!req.session) {
       return
     }
@@ -228,6 +219,7 @@ const TokenAccessHandler = {
 
   getRequestToken(req, projectId) {
     const token =
+      Features.hasFeature('link-sharing') &&
       req.session &&
       req.session.anonTokenAccess &&
       req.session.anonTokenAccess[projectId.toString()]
@@ -235,7 +227,7 @@ const TokenAccessHandler = {
   },
 
   async validateTokenForAnonymousAccess(projectId, token, callback) {
-    if (!token) {
+    if (!Features.hasFeature('link-sharing') || !token) {
       return { isValidReadAndWrite: false, isValidReadOnly: false }
     }
 

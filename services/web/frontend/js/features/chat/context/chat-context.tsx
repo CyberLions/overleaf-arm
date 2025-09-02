@@ -19,13 +19,21 @@ import { useLayoutContext } from '../../../shared/context/layout-context'
 import { useIdeContext } from '@/shared/context/ide-context'
 import getMeta from '@/utils/meta'
 import { debugConsole } from '@/utils/debugging'
+import { User } from '../../../../../types/user'
+import { useRailContext } from '@/features/ide-redesign/contexts/rail-context'
+import { useIsNewEditorEnabled } from '@/features/ide-redesign/utils/new-editor-utils'
 
 const PAGE_SIZE = 50
 
 export type Message = {
   id: string
   timestamp: number
-  contents: string
+  contents: string[]
+  user?: User
+}
+
+export type ServerMessageEntry = Omit<Message, 'contents'> & {
+  content: string
 }
 
 type State = {
@@ -48,16 +56,16 @@ type Action =
     }
   | {
       type: 'FETCH_MESSAGES_SUCCESS'
-      messages: Message[]
+      messages: ServerMessageEntry[]
     }
   | {
       type: 'SEND_MESSAGE'
       user: any
-      content: any
+      content: string
     }
   | {
       type: 'RECEIVE_MESSAGE'
-      message: any
+      message: ServerMessageEntry
     }
   | {
       type: 'MARK_MESSAGES_AS_READ'
@@ -188,17 +196,22 @@ export const ChatContext = createContext<
   | undefined
 >(undefined)
 
-export const ChatProvider: FC = ({ children }) => {
-  const chatEnabled = getMeta('ol-chatEnabled')
+export const ChatProvider: FC<React.PropsWithChildren> = ({ children }) => {
+  const chatEnabled = getMeta('ol-capabilities')?.includes('chat')
 
   const clientId = useRef<string>()
   if (clientId.current === undefined) {
     clientId.current = chatClientIdGenerator.generate()
   }
   const user = useUserContext()
-  const { _id: projectId } = useProjectContext()
+  const { projectId } = useProjectContext()
 
-  const { chatIsOpen } = useLayoutContext()
+  const { chatIsOpen: chatIsOpenOldEditor } = useLayoutContext()
+  const { selectedTab: selectedRailTab, isOpen: railIsOpen } = useRailContext()
+  const newEditor = useIsNewEditorEnabled()
+  const chatIsOpen = newEditor
+    ? selectedRailTab === 'chat' && railIsOpen
+    : chatIsOpenOldEditor
 
   const {
     hasFocus: windowHasFocus,
@@ -281,7 +294,7 @@ export const ChatProvider: FC = ({ children }) => {
   ])
 
   const sendMessage = useCallback(
-    content => {
+    (content: string) => {
       if (!chatEnabled) {
         debugConsole.warn(`chat is disabled, won't send message`)
         return

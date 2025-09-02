@@ -1,3 +1,5 @@
+import { debugConsole } from '@/utils/debugging'
+
 function setup(videoEl) {
   const reducedMotionReduce = window.matchMedia(
     '(prefers-reduced-motion: reduce)'
@@ -14,8 +16,7 @@ function setup(videoEl) {
   }
 
   const DELAY_BEFORE_REPLAY = 15 * 1000
-  // 0.7 will enable the autoplay on the desktop main homepage video for users
-  // with the `new-design-registration` variant
+  // 0.7 will enable the autoplay on the desktop main homepage video for all users
   const INTERSECTION_THRESHOLD = 0.7
 
   let videoIsVisible
@@ -36,10 +37,18 @@ function setup(videoEl) {
           videoIsVisible = true
           if (videoEl.readyState >= videoEl.HAVE_FUTURE_DATA) {
             if (!videoEl.ended) {
-              videoEl.play()
+              videoEl
+                .play()
+                .catch(error =>
+                  debugConsole.error('Video autoplay failed:', error)
+                )
+            } else {
+              videoEl
+                .play()
+                .catch(error =>
+                  debugConsole.error('Video autoplay failed:', error)
+                )
             }
-          } else {
-            videoEl.play()
           }
         } else {
           videoIsVisible = false

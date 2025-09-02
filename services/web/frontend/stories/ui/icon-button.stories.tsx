@@ -1,4 +1,4 @@
-import IconButton from '@/features/ui/components/bootstrap-5/icon-button'
+import IconButton from '@/shared/components/button/icon-button'
 import type { Meta } from '@storybook/react'
 import { useTranslation } from 'react-i18next'
 
@@ -11,7 +11,7 @@ export const Icon = (args: Args) => {
 }
 
 const meta: Meta<typeof IconButton> = {
-  title: 'Shared / Components / Bootstrap 5 / IconButton',
+  title: 'Shared / Components / IconButton',
   component: IconButton,
   args: {
     disabled: false,
@@ -34,9 +34,6 @@ const meta: Meta<typeof IconButton> = {
         'premium',
       ],
     },
-  },
-  parameters: {
-    bootstrap5: true,
   },
 }
 

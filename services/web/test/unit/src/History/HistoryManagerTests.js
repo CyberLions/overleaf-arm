@@ -2,10 +2,34 @@ const { expect } = require('chai')
 const sinon = require('sinon')
 const SandboxedModule = require('sandboxed-module')
 const { ObjectId } = require('mongodb-legacy')
+const {
+  cleanupTestDatabase,
+  db,
+  waitForDb,
+} = require('../../../../app/src/infrastructure/mongodb')
 
 const MODULE_PATH = '../../../../app/src/Features/History/HistoryManager'
 
+const GLOBAL_BLOBS = [
+  'e69de29bb2d1d6434b8b29ae775ad8c2e48c5391',
+  '02426c2b3a484003ca42ed52b374b7907b757d12',
+]
+
 describe('HistoryManager', function () {
+  before(async function () {
+    await waitForDb()
+  })
+  before(cleanupTestDatabase)
+  before(async function () {
+    await db.projectHistoryGlobalBlobs.insertMany(
+      GLOBAL_BLOBS.map(sha => ({
+        _id: sha,
+        byteLength: 0,
+        stringLength: 0,
+      }))
+    )
+  })
+
   beforeEach(function () {
     this.user_id = 'user-id-123'
     this.historyId = new ObjectId().toString()
@@ -22,6 +46,9 @@ describe('HistoryManager', function () {
     this.v1HistoryPassword = 'verysecret'
     this.settings = {
       apis: {
+        filestore: {
+          url: 'http://filestore.example.com',
+        },
         project_history: {
           url: this.projectHistoryUrl,
         },
@@ -29,6 +56,10 @@ describe('HistoryManager', function () {
           url: this.v1HistoryUrl,
           user: this.v1HistoryUser,
           pass: this.v1HistoryPassword,
+          buckets: {
+            globalBlobs: 'globalBlobs',
+            projectBlobs: 'projectBlobs',
+          },
         },
       },
     }
@@ -60,13 +91,40 @@ describe('HistoryManager', function () {
 
     this.HistoryManager = SandboxedModule.require(MODULE_PATH, {
       requires: {
-        '../../infrastructure/mongodb': { ObjectId },
+        '../../infrastructure/mongodb': { ObjectId, db, waitForDb },
         '@overleaf/fetch-utils': this.FetchUtils,
         '@overleaf/settings': this.settings,
         '../User/UserGetter': this.UserGetter,
         '../Project/ProjectGetter': this.ProjectGetter,
         './HistoryBackupDeletionHandler': this.HistoryBackupDeletionHandler,
       },
+    })
+  })
+
+  describe('getFilestoreBlobURL', function () {
+    beforeEach(async function () {
+      await this.HistoryManager.loadGlobalBlobsPromise
+    })
+    it('should return a global blob location', function () {
+      for (const sha of GLOBAL_BLOBS) {
+        expect(this.HistoryManager.getFilestoreBlobURL('42', sha)).to.equal(
+          `${this.settings.apis.filestore.url}/history/global/hash/${sha}`
+        )
+      }
+    })
+    it('should return a project blob location for a v1 project', function () {
+      const historyId = 42
+      const sha = '6ddfa0578a67fe5ad6623a8665ec9aafce1eb5ca'
+      expect(this.HistoryManager.getFilestoreBlobURL(historyId, sha)).to.equal(
+        `${this.settings.apis.filestore.url}/history/project/${historyId}/hash/${sha}`
+      )
+    })
+    it('should return a project blob location for a mongo project', function () {
+      const historyId = '424242424242424242424242'
+      const sha = '6ddfa0578a67fe5ad6623a8665ec9aafce1eb5ca'
+      expect(this.HistoryManager.getFilestoreBlobURL(historyId, sha)).to.equal(
+        `${this.settings.apis.filestore.url}/history/project/${historyId}/hash/${sha}`
+      )
     })
   })
 

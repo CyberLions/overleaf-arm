@@ -4,22 +4,10 @@ import fetchMock from 'fetch-mock'
 import NewProjectButton from '../../../../../frontend/js/features/project-list/components/new-project-button'
 import { renderWithProjectListContext } from '../helpers/render-with-context'
 import getMeta from '@/utils/meta'
-import * as bootstrapUtils from '@/features/utils/bootstrap-5'
-import sinon, { type SinonStub } from 'sinon'
 
 describe('<NewProjectButton />', function () {
-  let isBootstrap5Stub: SinonStub
-
-  before(function () {
-    isBootstrap5Stub = sinon.stub(bootstrapUtils, 'isBootstrap5').returns(true)
-  })
-
-  after(function () {
-    isBootstrap5Stub.restore()
-  })
-
   beforeEach(function () {
-    fetchMock.reset()
+    fetchMock.removeRoutes().clearHistory()
   })
 
   describe('for every user (affiliated and non-affiliated)', function () {
@@ -40,16 +28,16 @@ describe('<NewProjectButton />', function () {
       renderWithProjectListContext(<NewProjectButton id="test" />)
 
       const newProjectButton = screen.getByRole('button', {
-        name: 'New Project',
+        name: 'New project',
       })
       fireEvent.click(newProjectButton)
     })
 
     it('shows the correct dropdown menu', function () {
       // static menu
-      screen.getByText('Blank Project')
-      screen.getByText('Example Project')
-      screen.getByText('Upload Project')
+      screen.getByText('Blank project')
+      screen.getByText('Example project')
+      screen.getByText('Upload project')
       screen.getByText('Import from GitHub')
 
       // static text
@@ -60,27 +48,27 @@ describe('<NewProjectButton />', function () {
       screen.getByText('View All')
     })
 
-    it('open new project modal when clicking at Blank Project', function () {
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Blank Project' }))
+    it('open new project modal when clicking at Blank project', function () {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Blank project' }))
 
-      screen.getByPlaceholderText('Project Name')
+      screen.getByLabelText(/Project name/i)
     })
 
-    it('open new project modal when clicking at Example Project', function () {
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Example Project' }))
+    it('open new project modal when clicking at Example project', function () {
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Example project' }))
 
-      screen.getByPlaceholderText('Project Name')
+      screen.getByLabelText(/Project name/i)
     })
 
     it('close the new project modal when clicking at the top right "x" button', function () {
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Blank Project' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Blank project' }))
       fireEvent.click(screen.getByRole('button', { name: 'Close' }))
 
       expect(screen.queryByRole('dialog')).to.be.null
     })
 
     it('close the new project modal when clicking at the Cancel button', function () {
-      fireEvent.click(screen.getByRole('menuitem', { name: 'Blank Project' }))
+      fireEvent.click(screen.getByRole('menuitem', { name: 'Blank project' }))
       fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
 
       expect(screen.queryByRole('dialog')).to.be.null
@@ -114,14 +102,14 @@ describe('<NewProjectButton />', function () {
       renderWithProjectListContext(<NewProjectButton id="test" />)
 
       const newProjectButton = screen.getByRole('button', {
-        name: 'New Project',
+        name: 'New project',
       })
 
       fireEvent.click(newProjectButton)
       // static menu
-      screen.getByText('Blank Project')
-      screen.getByText('Example Project')
-      screen.getByText('Upload Project')
+      screen.getByText('Blank project')
+      screen.getByText('Example project')
+      screen.getByText('Upload project')
       screen.getByText('Import from GitHub')
 
       // static text for institution templates

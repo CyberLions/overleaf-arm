@@ -11,10 +11,16 @@ const RangesManager = require('./RangesManager')
 const { extractOriginOrSource } = require('./Utils')
 const { getTotalSizeOfLines } = require('./Limits')
 const Settings = require('@overleaf/settings')
+const { StringFileData } = require('overleaf-editor-core')
 
 const MAX_UNFLUSHED_AGE = 300 * 1000 // 5 mins, document should be flushed to mongo this time after a change
 
 const DocumentManager = {
+  /**
+   * @param {string} projectId
+   * @param {string} docId
+   * @return {Promise<{lines: (string[] | StringFileRawData), version: number, ranges: Ranges, resolvedCommentIds: any[], pathname: string, projectHistoryId: string, unflushedTime: any, alreadyLoaded: boolean, historyRangesSupport: boolean, type: OTType}>}
+   */
   async getDoc(projectId, docId) {
     const {
       lines,
@@ -75,6 +81,7 @@ const DocumentManager = {
         unflushedTime: null,
         alreadyLoaded: false,
         historyRangesSupport,
+        type: Array.isArray(lines) ? 'sharejs-text-ot' : 'history-ot',
       }
     } else {
       return {
@@ -87,16 +94,25 @@ const DocumentManager = {
         unflushedTime,
         alreadyLoaded: true,
         historyRangesSupport,
+        type: Array.isArray(lines) ? 'sharejs-text-ot' : 'history-ot',
       }
     }
   },
 
   async getDocAndRecentOps(projectId, docId, fromVersion) {
-    const { lines, version, ranges, pathname, projectHistoryId } =
+    const { lines, version, ranges, pathname, projectHistoryId, type } =
       await DocumentManager.getDoc(projectId, docId)
 
     if (fromVersion === -1) {
-      return { lines, version, ops: [], ranges, pathname, projectHistoryId }
+      return {
+        lines,
+        version,
+        ops: [],
+        ranges,
+        pathname,
+        projectHistoryId,
+        type,
+      }
     } else {
       const ops = await RedisManager.promises.getPreviousDocOps(
         docId,
@@ -110,15 +126,21 @@ const DocumentManager = {
         ranges,
         pathname,
         projectHistoryId,
+        type,
       }
     }
   },
 
   async appendToDoc(projectId, docId, linesToAppend, originOrSource, userId) {
-    const { lines: currentLines } = await DocumentManager.getDoc(
+    let { lines: currentLines, type } = await DocumentManager.getDoc(
       projectId,
       docId
     )
+    if (type === 'history-ot') {
+      const file = StringFileData.fromRaw(currentLines)
+      // TODO(24596): tc support for history-ot
+      currentLines = file.getLines()
+    }
     const currentLineSize = getTotalSizeOfLines(currentLines)
     const addedSize = getTotalSizeOfLines(linesToAppend)
     const newlineSize = '\n'.length
@@ -153,30 +175,41 @@ const DocumentManager = {
       throw new Error('No lines were provided to setDoc')
     }
 
+    // Circular dependencies. Import at runtime.
+    const HistoryOTUpdateManager = require('./HistoryOTUpdateManager')
     const UpdateManager = require('./UpdateManager')
+
     const {
       lines: oldLines,
       version,
       alreadyLoaded,
+      type,
     } = await DocumentManager.getDoc(projectId, docId)
-
-    if (oldLines != null && oldLines.length > 0 && oldLines[0].text != null) {
-      logger.debug(
-        { docId, projectId, oldLines, newLines },
-        'document is JSON so not updating'
-      )
-      return
-    }
 
     logger.debug(
       { docId, projectId, oldLines, newLines },
       'setting a document via http'
     )
-    const op = DiffCodec.diffAsShareJsOp(oldLines, newLines)
-    if (undoing) {
-      for (const o of op || []) {
-        o.u = true
-      } // Turn on undo flag for each op for track changes
+
+    let op
+    if (type === 'history-ot') {
+      const file = StringFileData.fromRaw(oldLines)
+      const operation = DiffCodec.diffAsHistoryOTEditOperation(
+        file,
+        newLines.join('\n')
+      )
+      if (operation.isNoop()) {
+        op = []
+      } else {
+        op = [operation.toJSON()]
+      }
+    } else {
+      op = DiffCodec.diffAsShareJsOp(oldLines, newLines)
+      if (undoing) {
+        for (const o of op || []) {
+          o.u = true
+        } // Turn on undo flag for each op for track changes
+      }
     }
 
     const { origin, source } = extractOriginOrSource(originOrSource)
@@ -211,7 +244,11 @@ const DocumentManager = {
     // this update, otherwise the doc would never be
     // removed from redis.
     if (op.length > 0) {
-      await UpdateManager.promises.applyUpdate(projectId, docId, update)
+      if (type === 'history-ot') {
+        await HistoryOTUpdateManager.applyUpdate(projectId, docId, update)
+      } else {
+        await UpdateManager.promises.applyUpdate(projectId, docId, update)
+      }
     }
 
     // If the document was loaded already, then someone has it open
@@ -232,7 +269,7 @@ const DocumentManager = {
   },
 
   async flushDocIfLoaded(projectId, docId) {
-    const {
+    let {
       lines,
       version,
       ranges,
@@ -253,6 +290,11 @@ const DocumentManager = {
 
     logger.debug({ projectId, docId, version }, 'flushing doc')
     Metrics.inc('flush-doc-if-loaded', 1, { status: 'modified' })
+    if (!Array.isArray(lines)) {
+      const file = StringFileData.fromRaw(lines)
+      // TODO(24596): tc support for history-ot
+      lines = file.getLines()
+    }
     const result = await PersistenceManager.promises.setDoc(
       projectId,
       docId,
@@ -302,6 +344,7 @@ const DocumentManager = {
       throw new Errors.NotFoundError(`document not found: ${docId}`)
     }
 
+    // TODO(24596): tc support for history-ot
     const newRanges = RangesManager.acceptChanges(
       projectId,
       docId,
@@ -341,6 +384,64 @@ const DocumentManager = {
     }
   },
 
+  async rejectChanges(projectId, docId, changeIds, userId) {
+    const UpdateManager = require('./UpdateManager')
+    const HistoryOTUpdateManager = require('./HistoryOTUpdateManager')
+
+    const { lines, version, ranges } = await DocumentManager.getDoc(
+      projectId,
+      docId
+    )
+    if (lines == null || version == null) {
+      throw new Errors.NotFoundError(`document not found: ${docId}`)
+    }
+
+    const changesToReject = ranges.changes
+      ? ranges.changes.filter(change => changeIds.includes(change.id))
+      : []
+
+    // Apply inverted operations for rejected changes (based on reject-changes.ts logic)
+    // Sort changes in reverse order by position to avoid conflicts
+    changesToReject.sort((a, b) => b.op.p - a.op.p)
+
+    const ops = []
+    for (const change of changesToReject) {
+      if (change.op.i) {
+        const deleteOp = {
+          p: change.op.p,
+          d: change.op.i,
+          u: true,
+        }
+        ops.push(deleteOp)
+      } else if (change.op.d) {
+        const insertOp = {
+          p: change.op.p,
+          i: change.op.d,
+          u: true,
+        }
+        ops.push(insertOp)
+      }
+    }
+
+    const update = {
+      doc: docId,
+      op: ops,
+      v: version,
+      meta: {
+        user_id: userId,
+        ts: new Date().toISOString(),
+      },
+    }
+
+    if (HistoryOTUpdateManager.isHistoryOTEditOperationUpdate(update)) {
+      await HistoryOTUpdateManager.applyUpdate(projectId, docId, update)
+    } else {
+      await UpdateManager.promises.applyUpdate(projectId, docId, update)
+    }
+
+    return { rejectedChangeIds: changesToReject.map(c => c.id) }
+  },
+
   async updateCommentState(projectId, docId, commentId, userId, resolved) {
     const { lines, version, pathname, historyRangesSupport } =
       await DocumentManager.getDoc(projectId, docId)
@@ -367,6 +468,22 @@ const DocumentManager = {
     }
   },
 
+  async getComment(projectId, docId, commentId) {
+    // TODO(24596): tc support for history-ot
+    const { ranges } = await DocumentManager.getDoc(projectId, docId)
+
+    const comment = ranges?.comments?.find(comment => comment.id === commentId)
+
+    if (!comment) {
+      throw new Errors.NotFoundError({
+        message: 'comment not found',
+        info: { commentId },
+      })
+    }
+
+    return comment
+  },
+
   async deleteComment(projectId, docId, commentId, userId) {
     const { lines, version, ranges, pathname, historyRangesSupport } =
       await DocumentManager.getDoc(projectId, docId)
@@ -374,6 +491,7 @@ const DocumentManager = {
       throw new Errors.NotFoundError(`document not found: ${docId}`)
     }
 
+    // TODO(24596): tc support for history-ot
     const newRanges = RangesManager.deleteComment(commentId, ranges)
 
     await RedisManager.promises.updateDocument(
@@ -413,7 +531,7 @@ const DocumentManager = {
   },
 
   async getDocAndFlushIfOld(projectId, docId) {
-    const { lines, version, unflushedTime, alreadyLoaded } =
+    let { lines, version, unflushedTime, alreadyLoaded } =
       await DocumentManager.getDoc(projectId, docId)
 
     // if doc was already loaded see if it needs to be flushed
@@ -423,6 +541,12 @@ const DocumentManager = {
       Date.now() - unflushedTime > MAX_UNFLUSHED_AGE
     ) {
       await DocumentManager.flushDocIfLoaded(projectId, docId)
+    }
+
+    if (!Array.isArray(lines)) {
+      const file = StringFileData.fromRaw(lines)
+      // TODO(24596): tc support for history-ot
+      lines = file.getLines()
     }
 
     return { lines, version }
@@ -497,6 +621,16 @@ const DocumentManager = {
       DocumentManager.getDoc,
       projectId,
       docId
+    )
+  },
+
+  async getCommentWithLock(projectId, docId, commentId) {
+    const UpdateManager = require('./UpdateManager')
+    return await UpdateManager.promises.lockUpdatesAndDo(
+      DocumentManager.getComment,
+      projectId,
+      docId,
+      commentId
     )
   },
 
@@ -579,6 +713,17 @@ const DocumentManager = {
       projectId,
       docId,
       changeIds
+    )
+  },
+
+  async rejectChangesWithLock(projectId, docId, changeIds, userId) {
+    const UpdateManager = require('./UpdateManager')
+    return await UpdateManager.promises.lockUpdatesAndDo(
+      DocumentManager.rejectChanges,
+      projectId,
+      docId,
+      changeIds,
+      userId
     )
   },
 
@@ -667,6 +812,7 @@ module.exports = {
         'ranges',
         'pathname',
         'projectHistoryId',
+        'type',
       ],
       getDocAndRecentOpsWithLock: [
         'lines',
@@ -675,6 +821,7 @@ module.exports = {
         'ranges',
         'pathname',
         'projectHistoryId',
+        'type',
       ],
     },
   }),

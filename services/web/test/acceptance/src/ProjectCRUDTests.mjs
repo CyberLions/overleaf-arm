@@ -1,5 +1,5 @@
 import { expect } from 'chai'
-import UserHelper from './helpers/User.js'
+import UserHelper from './helpers/User.mjs'
 import { Project } from '../../../app/src/models/Project.js'
 import mongodb from 'mongodb-legacy'
 import cheerio from 'cheerio'
@@ -112,25 +112,6 @@ describe('Project CRUD', function () {
         await Project.updateOne(
           { _id: this.projectId },
           { $set: { archived: [new ObjectId(this.user._id)] } }
-        ).exec()
-
-        const { response } = await this.user.doRequest(
-          'POST',
-          `/project/${this.projectId}/trash`
-        )
-
-        expect(response.statusCode).to.equal(200)
-
-        const trashedProject = await Project.findById(this.projectId).exec()
-        expectObjectIdArrayEqual(trashedProject.archived, [])
-      })
-    })
-
-    describe('with a legacy boolean state', function () {
-      it('should mark the project as not archived for the user', async function () {
-        await Project.updateOne(
-          { _id: this.projectId },
-          { $set: { archived: true } }
         ).exec()
 
         const { response } = await this.user.doRequest(
