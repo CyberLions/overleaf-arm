@@ -22,7 +22,10 @@
 
     overflow-y: auto;
     background-color: var(--logs-pane-bg);
+    color: var(--content-primary-themed);
     flex: 1;
+
+    @include themed-links;
 
     .logs-pane-content {
       display: flex;
@@ -78,7 +81,9 @@
       display: flex;
       align-items: center;
       border: none;
-      gap: var(--spacing-03);
+      flex-wrap: wrap;
+      container-type: inline-size;
+      column-gap: var(--spacing-03);
     }
 
     .log-entry-header-button {
@@ -88,7 +93,7 @@
       align-items: center;
       flex: 1;
       border-radius: var(--border-radius-base);
-      padding: var(--spacing-02) var(--spacing-03) var(--spacing-02) 0;
+      padding: var(--spacing-02) 0;
       overflow: hidden;
       user-select: text;
 
@@ -152,7 +157,16 @@
 
     .log-entry-header-actions {
       display: flex;
-      gap: var(--spacing-03);
+    }
+
+    @container (width <= 250px) {
+      .log-entry-header-actions {
+        padding-left: var(--spacing-06);
+      }
+
+      .log-entry-header-button {
+        min-width: 100%;
+      }
     }
 
     .log-entry-content-button-container {
@@ -166,6 +180,7 @@
 
   .error-logs-tabs {
     display: flex;
+    background-color: var(--bg-primary-themed);
   }
 
   .error-logs-tab-header {
@@ -193,6 +208,20 @@
   }
 }
 
+.new-logs-pane {
+  position: absolute;
+  inset: 0;
+  z-index: 11; // above the PDF viewer + controls
+  top: var(--toolbar-small-height);
+  background-color: var(--bg-secondary-themed);
+  display: flex;
+  flex-direction: column;
+
+  .logs-pane-content {
+    min-height: 100%;
+  }
+}
+
 .logs-pane {
   position: absolute;
   inset: 0;
@@ -207,16 +236,6 @@
     padding: 10px;
     gap: 10px;
     min-height: 100%;
-  }
-
-  .logs-pane-actions {
-    display: flex;
-    flex-wrap: wrap;
-    place-content: flex-end flex-end;
-    padding: var(--spacing-03) 0;
-    flex-grow: 1;
-    align-items: flex-end;
-    gap: var(--spacing-04);
   }
 
   .log-entry {
@@ -327,6 +346,16 @@
     text-overflow: ellipsis;
     overflow: hidden;
   }
+}
+
+.logs-pane-actions {
+  display: flex;
+  flex-wrap: wrap;
+  place-content: flex-end flex-end;
+  padding: var(--spacing-03) 0;
+  flex-grow: 1;
+  align-items: flex-end;
+  gap: var(--spacing-04);
 }
 
 .log-entry-content {

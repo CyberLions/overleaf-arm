@@ -18,11 +18,9 @@
     --navbar-toggler-expanded-bg: none;
     --navbar-toggler-expanded-color: var(--content-secondary);
 
-    .navbar-header > a {
-      position: relative;
-      z-index: 15;
-
+    .navbar-header .navbar-logo {
       @include media-breakpoint-up(md) {
+        position: relative;
         top: var(--spacing-05);
       }
     }
